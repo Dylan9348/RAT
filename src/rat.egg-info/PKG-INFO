@@ -5,3 +5,4 @@ Requires-Python: >=3.10
 Requires-Dist: click
 Requires-Dist: requests
 Requires-Dist: pyyaml
+Requires-Dist: colorama
