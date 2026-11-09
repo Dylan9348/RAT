@@ -1,15 +1,48 @@
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import context
+import requests
+import yaml
+from requests import Response
 
+from . import context
+from .method import Method
+
+
+@dataclass
 class Request:
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.route = context.RAT_DIRECTORY / ""
-        # TODO: add fields (route, body, method, required headers, etc)
+    name: str
+    endpoint: str
+    method: Method
+    body_base: dict = field(default_factory=dict)
+    headers_required: list[str] = field(default_factory=list)
+    authorization_type: str | None = None
+    authorization_value: str | None = None
+
+    @property
+    def route(self) -> Path:
+        return context.RAT_DIRECTORY / "requests" / f"{self.name}.rat.yaml"
+
+    def send(self, body: dict, headers: dict) -> Response:
+        return requests.request(self.method, self.endpoint, data=body, headers=headers)
+
 
 class RequestStorage:
     @staticmethod
     def save(req: Request):
-        # TODO: save the request in a YAML file in .RAT
-        pass
+        with open(req.route, "w", encoding="utf-8") as f:
+            yaml_object = yaml.safe_dump(req)
+            f.write(yaml_object)
+
+    @staticmethod
+    def load(req_name: str) -> Request | None:
+        req_file = context.RAT_DIRECTORY / "requests" / f"{req_name}.rat.yaml"
+
+        if not req_file.is_file():
+            return None
+
+        yaml_object = req_file.read_text()
+        data_object = yaml.safe_load(yaml_object)
+        req = Request(**data_object)
+
+        return req
