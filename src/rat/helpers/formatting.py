@@ -1,5 +1,6 @@
 from colorama import Fore
 
+
 class Logger:
     @staticmethod
     def _print(fore: str, type: str, message: str) -> None:
