@@ -6,3 +6,5 @@ Requires-Dist: click
 Requires-Dist: requests
 Requires-Dist: pyyaml
 Requires-Dist: colorama
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"

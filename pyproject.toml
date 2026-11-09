@@ -9,9 +9,24 @@ dependencies = [
     "colorama"
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest"
+]
+
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
 
 [project.scripts]
 rat = "rat.cli:cli"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = { rat = "src/rat/sdk" }
+
+[tool.setuptools.packages.find]
+where = ["src/rat/sdk"]

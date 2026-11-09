@@ -2,3 +2,6 @@ click
 requests
 pyyaml
 colorama
+
+[dev]
+pytest
