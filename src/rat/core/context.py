@@ -2,7 +2,8 @@ import sys
 
 from ..helpers import directory
 
-def start_context():
+
+def load_context():
     global RAT_DIRECTORY
     rat_dir = directory.find(".RAT")
 
@@ -10,3 +11,6 @@ def start_context():
         sys.exit(1)
 
     RAT_DIRECTORY = rat_dir
+
+
+load_context()
