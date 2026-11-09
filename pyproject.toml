@@ -6,8 +6,12 @@ dependencies = [
     "click",
     "requests",
     "pyyaml",
+    "colorama"
 ]
 
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
+
+[project.scripts]
+rat = "rat.cli:cli"
