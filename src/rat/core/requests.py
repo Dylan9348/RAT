@@ -14,6 +14,7 @@ class Request:
     name: str
     endpoint: str
     method: Method
+    description: str | None = None
     body_base: dict = field(default_factory=dict)
     headers_required: list[str] = field(default_factory=list)
     authorization_type: str | None = None
