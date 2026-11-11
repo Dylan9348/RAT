@@ -8,7 +8,7 @@ from ..helpers.formatting import Logger
 class RequestManager:
     
     @staticmethod
-    def create(req: Request):
+    def save(req: Request):
         req_file = context.RAT_DIRECTORY / "requests" / f"{req.name}.rat.yaml"
         if req_file.is_file():
             Logger.error(f"request '{req.name}' already exists")
