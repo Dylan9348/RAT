@@ -8,9 +8,9 @@ from ..helpers.formatting import Logger
 class RequestManager:
     
     @staticmethod
-    def save(req: Request):
+    def save(req: Request, replace: bool=False):
         req_file = context.RAT_DIRECTORY / "requests" / f"{req.name}.rat.yaml"
-        if req_file.is_file():
+        if req_file.is_file() and not replace:
             Logger.error(f"request '{req.name}' already exists")
             sys.exit(1)
 
