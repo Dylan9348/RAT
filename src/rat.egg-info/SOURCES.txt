@@ -18,3 +18,4 @@ src/rat/helpers/directory.py
 src/rat/helpers/formatting.py
 src/rat/sdk/__init__.py
 src/rat/sdk/request.py
+tests/test_cli.py
