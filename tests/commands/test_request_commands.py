@@ -73,6 +73,28 @@ class TestEditCommand:
         assert RequestManager.get("second").name == "second"
 
 
+class TestNewCommand:
+    def test_creates_the_request_file(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "get-user", "-e", "https://api.example.com/users/1", "-m", "GET"])
+
+        assert result.exit_code == 0, result.output
+        assert (rat_project / "requests" / "get-user.rat.yaml").is_file()
+
+    def test_rejects_empty_name(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "", "-e", "https://api.example.com", "-m", "GET"])
+
+        assert result.exit_code == 1
+        assert "invalid request name" in result.output
+        assert not (rat_project / "requests" / ".rat.yaml").exists()
+
+    def test_rejects_names_with_path_separators(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "sub/evil", "-e", "https://api.example.com", "-m", "GET"])
+
+        assert result.exit_code == 1
+        assert "invalid request name" in result.output
+        assert not (rat_project / "requests" / "sub").exists()
+
+
 class TestShowCommand:
     def test_shows_request_details(self, rat_project, runner, make_request):
         RequestManager.save(

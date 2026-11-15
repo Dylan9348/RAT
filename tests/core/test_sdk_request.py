@@ -119,6 +119,18 @@ class TestRequestManagerEdit:
         assert RequestManager.get("second").name == "second"
 
 
+class TestSaveNameValidation:
+    @pytest.mark.parametrize("name", ["", "sub/evil", "../escape", ".hidden"])
+    def test_save_invalid_name_exits_without_writing(self, rat_project: Path, make_request, name):
+        req = make_request(name=name, endpoint="https://api.example.com")
+
+        with pytest.raises(SystemExit) as exc_info:
+            RequestManager.save(req)
+
+        assert exc_info.value.code == 1
+        assert not (rat_project / "requests" / f"{name}.rat.yaml").exists()
+
+
 class TestFormatRequest:
     def test_full_request(self):
         req = Request(

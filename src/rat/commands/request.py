@@ -10,10 +10,11 @@ from ..sdk.request import RequestManager, format_request
 
 
 @click.command
-@click.option("-n", "--name", type=str, required=True)
-@click.option("-e", "--endpoint", type=str, required=True)
-@click.option("-m", "--method", type=str, required=True)
+@click.option("-n", "--name", type=str, required=True, help="name to save the request under")
+@click.option("-e", "--endpoint", type=str, required=True, help="URL of the endpoint to call")
+@click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
 def new(name: str, endpoint: str, method: Method):
+    """Create and save a new request."""
     req = Request(name, endpoint, method)
     RequestManager.save(req)
 
@@ -50,6 +51,7 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_meth
 
 @click.command
 def ls():
+    """List all saved requests."""
     req_list = RequestManager.get_list()
 
     for i, req_name in enumerate(req_list, start=1):
@@ -57,7 +59,7 @@ def ls():
 
 
 @click.command
-@click.option("-r", "--request", "req_name", type=str, required=True)
+@click.option("-r", "--request", "req_name", type=str, required=True, help="name of the request to show")
 def show(req_name: str):
     """Show the details of a saved request."""
     req = RequestManager.get(req_name)
@@ -65,9 +67,10 @@ def show(req_name: str):
 
 
 @click.command
-@click.option("-r", "--request", "req_name", type=str, required=True)
-@click.option("-b", "--body", "str_body", type=str)
+@click.option("-r", "--request", "req_name", type=str, required=True, help="name of the request to send")
+@click.option("-b", "--body", "str_body", type=str, help="request body as a JSON string")
 def send(req_name: str, str_body: str):
+    """Send a saved request."""
     req = RequestManager.get(req_name)
 
     body = json.loads(str_body)

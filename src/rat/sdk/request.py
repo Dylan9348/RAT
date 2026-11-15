@@ -4,7 +4,7 @@ from colorama import Fore
 
 from ..core import context
 from ..core.request_body import BodyFieldType
-from ..core.requests import Request, RequestStorage
+from ..core.requests import Request, RequestStorage, is_valid_name
 from ..helpers.formatting import Logger
 
 
@@ -12,6 +12,10 @@ class RequestManager:
 
     @staticmethod
     def save(req: Request, replace: bool=False):
+        if not is_valid_name(req.name):
+            Logger.error(f"invalid request name '{req.name}'")
+            sys.exit(1)
+
         req_file = context.get_rat_directory() / "requests" / f"{req.name}.rat.yaml"
         if req_file.is_file() and not replace:
             Logger.error(f"request '{req.name}' already exists")

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from rat.core.method import Method
-from rat.core.requests import Request, RequestStorage
+from rat.core.requests import Request, RequestStorage, is_valid_name
 
 
 class TestRequest:
@@ -68,3 +68,16 @@ class TestRequestStorage:
 
     def test_load_missing_request_returns_none(self, rat_project: Path):
         assert RequestStorage.load("does-not-exist") is None
+
+
+class TestIsValidName:
+    @pytest.mark.parametrize("name", ["get-user", "req", "a", "user_1", "v1.2-beta"])
+    def test_accepts_normal_names(self, name):
+        assert is_valid_name(name) is True
+
+    @pytest.mark.parametrize(
+        "name",
+        ["", "sub/evil", "../escape", ".hidden", "..", "with space", "a\\b"],
+    )
+    def test_rejects_unsafe_names(self, name):
+        assert is_valid_name(name) is False

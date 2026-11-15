@@ -1,3 +1,4 @@
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -7,6 +8,16 @@ from requests import Response
 
 from . import context
 from .method import Method
+
+
+# Request names become file names under .RAT/requests, so they must not
+# contain path separators, spaces or a leading dot (hidden files).
+_NAME_RE = re.compile(r"(?!\.)[\w.-]+")
+
+
+def is_valid_name(name: str) -> bool:
+    """Check that a request name is safe to store as `<name>.rat.yaml`."""
+    return _NAME_RE.fullmatch(name) is not None
 
 
 @dataclass
