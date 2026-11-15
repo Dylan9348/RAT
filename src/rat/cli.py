@@ -14,5 +14,7 @@ def cli():
 cli.add_command(init)
 
 cli.add_command(request.new)
-cli.add_command(request.send)
+cli.add_command(request.edit)
 cli.add_command(request.ls)
+cli.add_command(request.show)
+cli.add_command(request.send)
