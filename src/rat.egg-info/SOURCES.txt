@@ -12,6 +12,9 @@ src/rat/commands/request.py
 src/rat/core/context.py
 src/rat/core/method.py
 src/rat/core/rat_initialize.py
+src/rat/core/request_body.py
 src/rat/core/requests.py
 src/rat/helpers/directory.py
 src/rat/helpers/formatting.py
+src/rat/sdk/__init__.py
+src/rat/sdk/request.py
