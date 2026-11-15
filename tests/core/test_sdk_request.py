@@ -1,9 +1,18 @@
+import re
 from pathlib import Path
 
 import pytest
 
 from rat.core.method import Method
-from rat.sdk.request import RequestManager
+from rat.core.request_body import BodyFieldType
+from rat.core.requests import Request
+from rat.sdk.request import RequestManager, format_request
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
 
 
 class TestRequestManager:
@@ -54,7 +63,7 @@ class TestRequestManager:
         assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
 
     def test_exists_true_when_file_present(self, rat_project: Path):
-        (rat_project / "get-user.rat.yaml").touch()
+        (rat_project / "requests" / "get-user.rat.yaml").touch()
 
         assert RequestManager.exists("get-user") is True
 
@@ -73,3 +82,100 @@ class TestRequestManager:
 
     def test_get_list_empty_project(self, rat_project: Path):
         assert RequestManager.get_list() == []
+
+
+class TestRequestManagerEdit:
+    def test_rename_moves_the_request_file(self, rat_project: Path, make_request):
+        RequestManager.save(make_request(name="old-name"))
+
+        RequestManager.edit("old-name", make_request(name="new-name"))
+
+        assert not (rat_project / "requests" / "old-name.rat.yaml").exists()
+        assert RequestManager.get("new-name").name == "new-name"
+
+    def test_same_name_edit_overwrites_in_place(self, rat_project: Path, make_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        RequestManager.edit("get-user", make_request(name="get-user", method=Method.POST))
+
+        assert RequestManager.get("get-user").method == Method.POST
+
+    def test_edit_requires_existing_request(self, rat_project: Path, make_request):
+        with pytest.raises(SystemExit) as exc_info:
+            RequestManager.edit("ghost", make_request(name="ghost"))
+
+        assert exc_info.value.code == 1
+        assert not (rat_project / "requests" / "ghost.rat.yaml").exists()
+
+    def test_rename_collision_exits(self, rat_project: Path, make_request):
+        RequestManager.save(make_request(name="first"))
+        RequestManager.save(make_request(name="second"))
+
+        with pytest.raises(SystemExit) as exc_info:
+            RequestManager.edit("first", make_request(name="second"))
+
+        assert exc_info.value.code == 1
+        assert RequestManager.get("first").name == "first"
+        assert RequestManager.get("second").name == "second"
+
+
+class TestFormatRequest:
+    def test_full_request(self):
+        req = Request(
+            name="create-user",
+            endpoint="https://api.example.com/users",
+            method=Method.POST,
+            description="Creates a user",
+            body_base={"name": "string", "age": BodyFieldType.INT},
+            headers_required=["Authorization", "Accept"],
+            authorization_type="Bearer",
+            authorization_value="token-123",
+        )
+
+        out = strip_ansi(format_request(req))
+
+        assert "POST https://api.example.com/users" in out
+        assert "Creates a user" in out
+        assert "BODY" in out
+        assert "name: string" in out
+        assert "age: INT" in out
+        assert "HEADERS" in out
+        assert "- Authorization" in out
+        assert "- Accept" in out
+        assert "AUTHORIZATION" in out
+        assert "Bearer token-123" in out
+
+    def test_minimal_request(self):
+        req = Request(name="get-user", endpoint="https://api.example.com", method=Method.GET)
+
+        out = strip_ansi(format_request(req))
+
+        assert "GET https://api.example.com" in out
+        assert "BODY" not in out
+        assert "HEADERS" not in out
+        assert "AUTHORIZATION" not in out
+
+    def test_nested_body_values(self):
+        req = Request(
+            name="create-user",
+            endpoint="https://api.example.com",
+            method=Method.POST,
+            body_base={"user": {"name": "string"}, "tags": [BodyFieldType.INT]},
+        )
+
+        out = format_request(req)
+
+        assert "user: {name: string}" in out
+        assert "tags: [INT]" in out
+
+    def test_authorization_without_value(self):
+        req = Request(
+            name="get-user",
+            endpoint="https://api.example.com",
+            method=Method.GET,
+            authorization_type="Bearer",
+        )
+
+        out = format_request(req)
+
+        assert "Bearer" in out
