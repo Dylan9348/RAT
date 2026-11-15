@@ -18,6 +18,11 @@ dev = [
 venvPath = "."
 venv = ".venv"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
 [project.scripts]
 rat = "rat.cli:cli"
 
@@ -25,8 +30,5 @@ rat = "rat.cli:cli"
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-package-dir = { rat = "src/rat/sdk" }
-
 [tool.setuptools.packages.find]
-where = ["src/rat/sdk"]
+where = ["src"]
