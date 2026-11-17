@@ -22,6 +22,9 @@ venv = ".venv"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+markers = [
+    "integration: tests that talk to a real API over the internet",
+]
 
 [project.scripts]
 rat = "rat.cli:cli"
