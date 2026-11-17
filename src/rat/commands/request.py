@@ -126,6 +126,31 @@ def new(name: str, endpoint: str, base_url: str, description: str, method: Metho
 
 
 @click.command
+@click.argument("request", type=str, required=True, metavar="<REQUEST>")
+@click.option("-y", "--yes", is_flag=True)
+def rm(request: str, yes: bool):
+    """Remove a Request"""
+
+    exists = RequestManager.exists(request)
+    
+    if not exists:
+        Logger.error("the request doesn't exists")
+        sys.exit(1)
+
+    while not yes:
+        sure = input("are you sure you wanna remove the request? [y/n] ").lower()
+
+        if sure == "y":
+            break
+        else:
+            sys.exit(0)
+
+    RequestManager.remove(request)
+
+    Logger.success("removed")
+
+
+@click.command
 @click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-n", "--name", "new_name", type=str, help="new name for the request")
 @click.option("-e", "--endpoint", "new_endpoint", type=str, help="new endpoint")
