@@ -1,11 +1,14 @@
 """Tests for the click commands in rat.commands.request."""
+import json
 import re
 
 import pytest
+import requests
 from click.testing import CliRunner
 
 from rat.cli import cli
 from rat.core.method import Method
+from rat.core.request_body import BodyFieldType
 from rat.sdk.request import RequestManager
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -18,6 +21,28 @@ def strip_ansi(text: str) -> str:
 @pytest.fixture
 def runner() -> CliRunner:
     return CliRunner()
+
+
+class FakeResponse:
+    """Stand-in for requests.Response so tests never touch the network."""
+
+    def __init__(self, status_code: int = 200, reason: str = "OK", text: str = ""):
+        self.status_code = status_code
+        self.reason = reason
+        self.text = text
+
+
+@pytest.fixture
+def fake_request(monkeypatch) -> list[dict]:
+    """Replace the real HTTP call, record every call and answer a fake 201."""
+    calls = []
+
+    def _fake_request(method, endpoint, json=None, headers=None):
+        calls.append({"method": method, "endpoint": endpoint, "json": json, "headers": headers})
+        return FakeResponse(status_code=201, reason="Created", text="{\"id\": 1}")
+
+    monkeypatch.setattr("rat.sdk.request.requests.request", _fake_request)
+    return calls
 
 
 class TestEditCommand:
@@ -94,6 +119,131 @@ class TestNewCommand:
         assert "invalid request name" in result.output
         assert not (rat_project / "requests" / "sub").exists()
 
+    def test_saves_the_type_of_every_body_field(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "-n", "login", "-e", "https://api.example.com/login", "-m", "POST", "-b", "{\"user\": \"dylan67\", \"age\": 25}"],
+        )
+
+        assert result.exit_code == 0, result.output
+        req = RequestManager.get("login")
+        # BodyFieldType markers are stored as plain strings by RequestStorage.
+        assert req.body_base == {"user": "STRING", "age": "INT"}
+
+    def test_without_body_saves_an_empty_body_base(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "get-user", "-e", "https://api.example.com", "-m", "GET"])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("get-user").body_base == {}
+
+    def test_base_url_option_sets_the_base_url(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "-n", "login", "-e", "login", "-u", "https://api.example.com/", "-m", "POST"],
+        )
+
+        assert result.exit_code == 0, result.output
+        req = RequestManager.get("login")
+        assert req.base_url == "https://api.example.com"
+        assert req.endpoint == "/login"
+        assert req.url == "https://api.example.com/login"
+
+    def test_old_url_option_is_gone(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "-n", "login", "-e", "/login", "--url", "https://api.example.com", "-m", "POST"],
+        )
+
+        assert result.exit_code != 0
+
+    def test_invalid_body_fails(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "login", "-e", "https://api.example.com", "-m", "POST", "-b", "{bad"])
+
+        assert result.exit_code == 1
+        assert "invalid body" in result.output
+        assert not (rat_project / "requests" / "login.rat.yaml").exists()
+
+    def test_list_body_saves_the_parsed_body_base(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "-n", "create-users", "-e", "https://api.example.com", "-m", "POST", "-b", '["string", 1]'])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("create-users").body_base == ["STRING", "INT"]
+
+    @pytest.mark.parametrize("str_body, expected", [
+        ("42", "INT"),
+        ("3.14", "FLOAT"),
+        ("true", "BOOL"),
+        ('"hello"', "STRING"),
+        ("null", "ANY"),
+    ])
+    def test_scalar_body_saves_its_field_type(self, rat_project, runner, str_body, expected):
+        result = runner.invoke(cli, ["new", "-n", "login", "-e", "https://api.example.com", "-m", "POST", "-b", str_body])
+
+        assert result.exit_code == 0, result.output
+        # BodyFieldType markers are stored as plain strings by RequestStorage.
+        assert RequestManager.get("login").body_base == expected
+
+
+class TestNewCommandBodyTypes:
+    """Creating a request with a body of every supported JSON shape."""
+
+    @pytest.mark.parametrize("str_body, expected", [
+        pytest.param(
+            '{"name": "dylan", "age": 25, "height": 1.8, "active": true, "nickname": null}',
+            {"name": "STRING", "age": "INT", "height": "FLOAT", "active": "BOOL", "nickname": "ANY"},
+            id="flat object with every scalar",
+        ),
+        pytest.param(
+            '{"user": {"name": "dylan", "age": 25}}',
+            {"user": {"name": "STRING", "age": "INT"}},
+            id="nested object",
+        ),
+        pytest.param(
+            '{"tags": [1, "two", true, null, 1.5]}',
+            {"tags": ["INT", "STRING", "BOOL", "ANY", "FLOAT"]},
+            id="object with a list value",
+        ),
+        pytest.param(
+            '[{"id": 1}, {"id": 2}]',
+            [{"id": "INT"}, {"id": "INT"}],
+            id="list of objects",
+        ),
+        pytest.param(
+            '{"items": [{"price": 1.5}]}',
+            {"items": [{"price": "FLOAT"}]},
+            id="object with a list of objects",
+        ),
+        pytest.param(
+            '{"a": {"b": {"c": [true]}}}',
+            {"a": {"b": {"c": ["BOOL"]}}},
+            id="deeply nested",
+        ),
+        pytest.param(
+            "{}",
+            "DICT",
+            id="empty object",
+        ),
+        pytest.param(
+            "[]",
+            "LIST",
+            id="empty list",
+        ),
+        pytest.param(
+            '{"type": "int", "note": "string"}',
+            {"type": "INT", "note": "STRING"},
+            id="string values that name a type",
+        ),
+    ])
+    def test_body_shape_roundtrip(self, rat_project, runner, str_body, expected):
+        result = runner.invoke(
+            cli,
+            ["new", "-n", "login", "-e", "https://api.example.com", "-m", "POST", "-b", str_body],
+        )
+
+        assert result.exit_code == 0, result.output
+        # BodyFieldType markers are stored as plain strings by RequestStorage.
+        assert RequestManager.get("login").body_base == expected
+
 
 class TestShowCommand:
     def test_shows_request_details(self, rat_project, runner, make_request):
@@ -127,6 +277,21 @@ class TestShowCommand:
         assert "GET https://api.example.com/users/1" in output
         assert "BODY" not in output
 
+    def test_shows_the_complete_url(self, rat_project, runner, make_request):
+        RequestManager.save(
+            make_request(
+                name="login",
+                method=Method.POST,
+                base_url="http://localhost:8080/",
+                endpoint="auth",
+            )
+        )
+
+        result = runner.invoke(cli, ["show", "-r", "login"])
+
+        assert result.exit_code == 0, result.output
+        assert "POST http://localhost:8080/auth" in strip_ansi(result.output)
+
     def test_missing_request_fails(self, rat_project, runner):
         result = runner.invoke(cli, ["show", "-r", "ghost"])
 
@@ -141,3 +306,291 @@ class TestShowIsRegisteredInHelp:
         assert result.exit_code == 0
         assert "edit" in result.output
         assert "show" in result.output
+
+
+class TestSendCommand:
+    def test_sends_to_the_complete_url(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="login", method=Method.POST, base_url="http://localhost:8080/", endpoint="auth"))
+
+        result = runner.invoke(cli, ["send", "-r", "login"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "http://localhost:8080/auth"
+
+    def test_base_url_overrides_the_saved_base_url(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="login", base_url="http://localhost:8080", endpoint="/auth"))
+
+        result = runner.invoke(cli, ["send", "-r", "login", "-u", "http://localhost:9090/"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "http://localhost:9090/auth"
+
+    def test_sends_body_and_headers(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-b", "{\"user\": \"dylan67\"}", "-h", "authorization=bearer rat-token"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request == [
+            {
+                "method": Method.POST,
+                "endpoint": "https://api.example.com/users",
+                "json": {"user": "dylan67"},
+                "headers": {"authorization": "bearer rat-token"},
+            },
+        ]
+
+    def test_sends_multiple_headers(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-h", "authorization=bearer rat-token", "-h", "accept=application/json"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {
+            "authorization": "bearer rat-token",
+            "accept": "application/json",
+        }
+
+    def test_trims_spaces_around_header_name_and_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user", "-h", "  Accept = application/vnd.api+json  "])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {"Accept": "application/vnd.api+json"}
+
+    def test_header_value_may_contain_equals(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user", "-h", "authorization=bearer token=1.0"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {"authorization": "bearer token=1.0"}
+
+    def test_invalid_header_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user", "-h", "badheader"])
+
+        assert result.exit_code == 1
+        assert "must look like name=value" in result.output
+        assert fake_request == []
+
+    def test_missing_body_prompts_for_every_field(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="create-user",
+            method=Method.POST,
+            body_base={"name": "string", "age": "int", "height": "float", "active": "bool"},
+        ))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user"], input="naly\n25\n1.8\ny\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["json"] == {"name": "naly", "age": 25, "height": 1.8, "active": True}
+
+    def test_missing_body_prompts_for_nested_and_list_fields(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="create-post",
+            method=Method.POST,
+            body_base={"user": {"name": "string"}, "tags": ["int", "string"]},
+        ))
+
+        result = runner.invoke(cli, ["send", "-r", "create-post"], input="dylan\n1\ntag\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["json"] == {"user": {"name": "dylan"}, "tags": [1, "tag"]}
+
+    def test_missing_body_prompts_for_a_scalar_body(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="send-id", method=Method.POST, body_base=BodyFieldType.INT))
+
+        result = runner.invoke(cli, ["send", "-r", "send-id"], input="42\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["json"] == 42
+
+    def test_prompted_body_that_doesnt_match_fails(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user", method=Method.POST, body_base=BodyFieldType.DICT))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user"], input="[1, 2]\n")
+
+        assert result.exit_code == 1
+        assert "doesn't match" in result.output
+        assert fake_request == []
+
+    def test_body_option_skips_the_prompts(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user", method=Method.POST, body_base={"name": "string"}))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-b", "{\"name\": \"naly\"}"], input="")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["json"] == {"name": "naly"}
+
+    def test_missing_body_without_body_base_doesnt_prompt(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user"], input="")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["json"] is None
+
+    def test_url_overrides_the_saved_endpoint(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-post", endpoint="https://api.example.com/posts/1"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-post", "-u", "https://api.example.com/posts/2"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/posts/2"
+
+    def test_default_output_shows_status_and_body(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user"])
+
+        assert result.exit_code == 0, result.output
+        output = strip_ansi(result.output)
+        assert "201 Created" in output
+        assert "{\"id\": 1}" in output
+
+    def test_code_only_prints_the_status_code(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-C"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "201"
+
+    def test_body_only_prints_the_body(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-B"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "{\"id\": 1}"
+
+    def test_json_prints_code_and_body(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-j"])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == {"code": 201, "body": {"id": 1}}
+
+    def test_json_with_a_body_that_is_not_json(self, rat_project, runner, make_request, monkeypatch):
+        def _fake_plain_request(method, endpoint, json=None, headers=None):
+            return FakeResponse(status_code=200, reason="OK", text="plain text")
+
+        monkeypatch.setattr("rat.sdk.request.requests.request", _fake_plain_request)
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user", "-j"])
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == {"code": 200, "body": "plain text"}
+
+    def test_json_with_code_only_prints_the_status_code(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-j", "-C"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "201"
+
+    def test_json_with_body_only_prints_the_body(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-j", "-B"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "{\"id\": 1}"
+
+    def test_quiet_prints_nothing(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-q"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output == ""
+
+    def test_silent_alias_prints_nothing(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "--silent"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output == ""
+
+    def test_copy_puts_the_output_on_the_clipboard(self, rat_project, runner, make_request, fake_request, monkeypatch):
+        RequestManager.save(make_request(name="create-user"))
+        copied = []
+
+        def fake_copy(text: str) -> bool:
+            copied.append(text)
+            return True
+
+        monkeypatch.setattr("rat.commands.request.copy_to_clipboard", fake_copy)
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-c"])
+
+        assert result.exit_code == 0, result.output
+        assert copied == ["201 Created\n\n{\"id\": 1}"]
+        assert "output copied to the clipboard" in strip_ansi(result.output)
+
+    def test_copy_warns_when_no_clipboard_tool(self, rat_project, runner, make_request, fake_request, monkeypatch):
+        RequestManager.save(make_request(name="create-user"))
+        monkeypatch.setattr("rat.commands.request.copy_to_clipboard", lambda text: False)
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-c"])
+
+        assert result.exit_code == 0, result.output
+        assert "could not copy the output to the clipboard" in strip_ansi(result.output)
+        assert "201 Created" in strip_ansi(result.output)
+
+    def test_copy_works_with_quiet(self, rat_project, runner, make_request, fake_request, monkeypatch):
+        RequestManager.save(make_request(name="create-user"))
+        copied = []
+
+        def fake_copy(text: str) -> bool:
+            copied.append(text)
+            return True
+
+        monkeypatch.setattr("rat.commands.request.copy_to_clipboard", fake_copy)
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-c", "-q"])
+
+        assert result.exit_code == 0, result.output
+        assert copied == ["201 Created\n\n{\"id\": 1}"]
+        assert result.output == ""
+
+    def test_invalid_body_fails(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-b", "{not json"])
+
+        assert result.exit_code == 1
+        assert "invalid body" in result.output
+
+    def test_invalid_header_fails(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "create-user", "-h", "just-a-name"])
+
+        assert result.exit_code == 1
+        assert "name=value" in result.output
+
+    def test_missing_request_fails(self, rat_project, runner):
+        result = runner.invoke(cli, ["send", "-r", "ghost"])
+
+        assert result.exit_code == 1
+        assert "doesn't exist" in result.output
+
+    def test_connection_error_fails(self, rat_project, runner, make_request, monkeypatch):
+        def broken_request(*args, **kwargs):
+            raise requests.ConnectionError("boom")
+
+        monkeypatch.setattr("rat.sdk.request.requests.request", broken_request)
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "-r", "get-user"])
+
+        assert result.exit_code == 1
+        assert "could not send" in strip_ansi(result.output)

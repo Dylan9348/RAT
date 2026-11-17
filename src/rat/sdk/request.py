@@ -1,6 +1,9 @@
+import json
 import sys
 
+import requests
 from colorama import Fore
+from requests import Response
 
 from ..core import context
 from ..core.request_body import BodyFieldType
@@ -13,12 +16,12 @@ class RequestManager:
     @staticmethod
     def save(req: Request, replace: bool=False):
         if not is_valid_name(req.name):
-            Logger.error(f"invalid request name '{req.name}'")
+            Logger.error(f"invalid request name \"{req.name}\"")
             sys.exit(1)
 
         req_file = context.get_rat_directory() / "requests" / f"{req.name}.rat.yaml"
         if req_file.is_file() and not replace:
-            Logger.error(f"request '{req.name}' already exists")
+            Logger.error(f"request \"{req.name}\" already exists")
             sys.exit(1)
 
         RequestStorage.save(req)
@@ -28,7 +31,7 @@ class RequestManager:
         req = RequestStorage.load(req_name)
 
         if req is None:
-            Logger.error(f"request '{req_name}' doesn't exist")
+            Logger.error(f"request \"{req_name}\" doesn't exist")
             sys.exit(1)
 
         return req
@@ -43,11 +46,11 @@ class RequestManager:
     @classmethod
     def edit(cls, old_name: str, new_req: Request):
         if not cls.exists(old_name):
-            Logger.error(f"request '{old_name}' doesn't exist")
+            Logger.error(f"request \"{old_name}\" doesn't exist")
             sys.exit(1)
 
         if new_req.name != old_name and cls.exists(new_req.name):
-            Logger.error(f"request '{new_req.name}' already exists")
+            Logger.error(f"request \"{new_req.name}\" already exists")
             sys.exit(1)
 
         cls.save(new_req, replace=True)
@@ -81,6 +84,38 @@ class RequestManager:
 
         return req_names_list
 
+    @staticmethod
+    def send(
+        req: Request,
+        url: str | None = None,
+        body: dict | list | None = None,
+        headers: dict | None = None,
+        base_url: str | None = None,
+    ) -> Response:
+        """Send the request and return the raw response.
+
+        `base_url` overrides the base URL saved in the request when it is
+        given, while `url` overrides the complete target URL.
+        """
+        if base_url is not None:
+            normalized_base_url = base_url.rstrip("/")
+
+            # Legacy requests already keep the complete URL in `endpoint`.
+            if req.endpoint.startswith(("http://", "https://")):
+                target = normalized_base_url
+            else:
+                target = f"{normalized_base_url}{req.endpoint}"
+        elif url is not None:
+            target = url
+        else:
+            target = req.url
+
+        try:
+            return requests.request(req.method, target, json=body, headers=headers)
+        except requests.RequestException as error:
+            Logger.error(f"could not send the request: {error}")
+            sys.exit(1)
+
 
 def _format_body_value(value) -> str:
     if isinstance(value, BodyFieldType):
@@ -91,14 +126,15 @@ def _format_body_value(value) -> str:
         return f"{{{inner}}}"
 
     if isinstance(value, list):
-        return f"[{', '.join(_format_body_value(item) for item in value)}]"
+        inner = ", ".join(_format_body_value(item) for item in value)
+        return f"[{inner}]"
 
     return str(value)
 
 
 def format_request(req: Request) -> str:
     """Render a request as a human readable summary."""
-    lines = [f"{Fore.LIGHTWHITE_EX}{str(req.method)}{Fore.RESET} {req.endpoint}"]
+    lines = [f"{Fore.LIGHTWHITE_EX}{req.method!s}{Fore.RESET} {req.url}"]
 
     if req.description:
         lines.append(f"  {req.description}")
@@ -106,7 +142,10 @@ def format_request(req: Request) -> str:
     if req.body_base:
         lines.append("")
         lines.append(f"{Fore.LIGHTBLACK_EX}BODY{Fore.RESET}")
-        lines.extend(f"  {field}: {_format_body_value(value)}" for field, value in req.body_base.items())
+        if isinstance(req.body_base, dict):
+            lines.extend(f"  {field}: {_format_body_value(value)}" for field, value in req.body_base.items())
+        else:
+            lines.append(f"  {_format_body_value(req.body_base)}")
 
     if req.headers_required:
         lines.append("")
@@ -114,8 +153,36 @@ def format_request(req: Request) -> str:
         lines.extend(f"  - {header}" for header in req.headers_required)
 
     if req.authorization_type:
+        auth_value = req.authorization_value or ""
         lines.append("")
         lines.append(f"{Fore.LIGHTBLACK_EX}AUTHORIZATION{Fore.RESET}")
-        lines.append(f"  {req.authorization_type} {req.authorization_value or ''}".rstrip())
+        lines.append(f"  {req.authorization_type} {auth_value}".rstrip())
 
     return "\n".join(lines)
+
+
+def format_response(resp: Response, code_only: bool = False, body_only: bool = False, as_json: bool = False) -> str:
+    """Render a response for the terminal.
+
+    - code_only: only the status code
+    - body_only: only the response body
+    - as_json: the status code and the body as a JSON object
+    - default: the status line and the body
+    """
+    body = resp.text
+
+    if code_only:
+        return str(resp.status_code)
+
+    if body_only:
+        return body
+
+    if as_json:
+        try:
+            parsed_body = json.loads(body)
+        except json.JSONDecodeError:
+            parsed_body = body
+
+        return json.dumps({"code": resp.status_code, "body": parsed_body}, indent=2)
+
+    return f"{resp.status_code} {resp.reason}\n\n{body}"

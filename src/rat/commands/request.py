@@ -1,31 +1,138 @@
 import json
 import sys
+from typing import Any
 
 import click
 
 from ..core.method import Method
+from ..core.request_body import BodyFieldType, parse, verify
 from ..core.requests import Request
+from ..helpers.clipboard import copy_to_clipboard
 from ..helpers.formatting import Logger
-from ..sdk.request import RequestManager, format_request
+from ..sdk.request import RequestManager, format_request, format_response
+
+
+def _parse_body(str_body: str | None) -> Any:
+    """Turn the --body JSON string into a python value of any JSON type."""
+    if str_body is None:
+        return None
+
+    try:
+        return json.loads(str_body)
+    except json.JSONDecodeError as error:
+        Logger.error(f"invalid body, it must be a JSON string ({error})")
+        sys.exit(1)
+
+
+def _parse_headers(raw_headers: tuple[str, ...]) -> dict[str, str]:
+    """Turn the --header "name=value" strings into a headers dict."""
+    headers: dict[str, str] = {}
+
+    for raw_header in raw_headers:
+        if "=" not in raw_header:
+            Logger.error(f"invalid header \"{raw_header}\", it must look like name=value")
+            sys.exit(1)
+
+        name, value = raw_header.split("=", 1)
+        headers[name.strip()] = value.strip()
+
+    return headers
+
+
+def _marker_of(example: Any) -> BodyFieldType:
+    """Normalize a stored body marker (enum or plain string) to BodyFieldType."""
+    if isinstance(example, BodyFieldType):
+        return example
+
+    try:
+        return BodyFieldType(str(example).upper())
+    except ValueError:
+        return BodyFieldType.ANY
+
+
+def _to_markers(example: Any) -> Any:
+    """Turn a stored body example into real BodyFieldType markers.
+
+    RequestStorage keeps the markers as plain strings, so a loaded
+    body_base holds strings like "INT" instead of BodyFieldType members.
+    """
+    if isinstance(example, dict):
+        return {key: _to_markers(value) for key, value in example.items()}
+
+    if isinstance(example, list):
+        return [_to_markers(item) for item in example]
+
+    return _marker_of(example)
+
+
+def _json_value(text: str) -> Any:
+    return json.loads(text)
+
+
+def _prompt_value(name: str, example: Any) -> Any:
+    """Ask the user for the value of one body field, guided by its example type."""
+    if isinstance(example, dict):
+        return {key: _prompt_value(key, sub_example) for key, sub_example in example.items()}
+
+    if isinstance(example, list):
+        return [_prompt_value(f"{name}[{index}]", sub_example) for index, sub_example in enumerate(example)]
+
+    if example is BodyFieldType.INT:
+        return click.prompt(f"{name} ({example.value})", type=int)
+
+    if example is BodyFieldType.FLOAT:
+        return click.prompt(f"{name} ({example.value})", type=float)
+
+    if example is BodyFieldType.BOOL:
+        return click.prompt(f"{name} ({example.value})", type=bool)
+
+    if example is BodyFieldType.STRING:
+        return click.prompt(f"{name} ({example.value})")
+
+    # LIST, DICT and ANY accept any JSON value.
+    return click.prompt(f"{name} ({example.value} as JSON)", type=click.types.FuncParamType(_json_value))
+
+
+def _prompt_body(body_example: Any) -> Any:
+    """Ask the user for a value for every field expected by the request's body."""
+    example = _to_markers(body_example)
+    body = _prompt_value("body", example)
+
+    if not verify(body, example):
+        Logger.error("the body doesn't match the fields expected by the request")
+        sys.exit(1)
+
+    return body
 
 
 @click.command
-@click.option("-n", "--name", type=str, required=True, help="name to save the request under")
-@click.option("-e", "--endpoint", type=str, required=True, help="URL of the endpoint to call")
+@click.argument("name", type=str, required=True, metavar="<REQUEST-NAME>")
+@click.option("-e", "--endpoint", type=str, help="endpoint to call, it is appended to the base URL")
+@click.option("-u", "--base-url", "base_url", type=str, required=True, help="base URL of the API")
+@click.option("-d", "--description", type=str, help="describe the request")
 @click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
-def new(name: str, endpoint: str, method: Method):
+@click.option("-b", "--body", "str_body", type=str, help="example body as a JSON string of any type, it defines the expected fields")
+def new(name: str, endpoint: str, base_url: str, description: str, method: Method, str_body: str | None):
     """Create and save a new request."""
-    req = Request(name, endpoint, method)
+    body = _parse_body(str_body)
+
+    # The saved body holds the type of every field, not the example values.
+    # An explicit JSON null is a valid body (parsed as ANY), so the guard
+    # checks the CLI option instead of the parsed value.
+    body_base = parse(body) if str_body is not None else {}
+
+    req = Request(name, method, base_url, endpoint, description, body_base=body_base)
     RequestManager.save(req)
 
 
 @click.command
-@click.option("-r", "--request", "req_name", type=str, required=True, help="name of the request to edit")
+@click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-n", "--name", "new_name", type=str, help="new name for the request")
 @click.option("-e", "--endpoint", "new_endpoint", type=str, help="new endpoint")
+@click.option("-u", "--base-url", "new_base_url", type=str, help="new base URL")
 @click.option("-m", "--method", "new_method", type=str, help="new HTTP method")
 @click.option("-d", "--description", "new_description", type=str, help="new description")
-def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_method: str | None, new_description: str | None):
+def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base_url: str | None, new_method: str | None, new_description: str | None):
     """Edit an existing request."""
     req = RequestManager.get(req_name)
 
@@ -34,19 +141,24 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_meth
 
     if new_endpoint is not None:
         req.endpoint = new_endpoint
+        if not req.endpoint.startswith(("/", "http://", "https://")):
+            req.endpoint = f"/{req.endpoint}"
+
+    if new_base_url is not None:
+        req.base_url = new_base_url.rstrip("/") if new_base_url.endswith("/") else new_base_url
 
     if new_method is not None:
         try:
             req.method = Method(new_method)
         except ValueError:
-            Logger.error(f"invalid method '{new_method}'")
+            Logger.error(f"invalid method \"{new_method}\"")
             sys.exit(1)
 
     if new_description is not None:
         req.description = new_description
 
     RequestManager.edit(req_name, req)
-    Logger.success(f"request '{req.name}' updated")
+    Logger.success(f"request \"{req.name}\" updated")
 
 
 @click.command
@@ -59,7 +171,7 @@ def ls():
 
 
 @click.command
-@click.option("-r", "--request", "req_name", type=str, required=True, help="name of the request to show")
+@click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 def show(req_name: str):
     """Show the details of a saved request."""
     req = RequestManager.get(req_name)
@@ -67,12 +179,37 @@ def show(req_name: str):
 
 
 @click.command
-@click.option("-r", "--request", "req_name", type=str, required=True, help="name of the request to send")
+@click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-b", "--body", "str_body", type=str, help="request body as a JSON string")
-def send(req_name: str, str_body: str):
+@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="extra header as name=value, repeat it for more headers")
+@click.option("-u", "--base-url", "base_url", type=str, help="call this base URL instead of the saved one")
+@click.option("-q", "--quiet", "--silent", "quiet", is_flag=True, help="do not print the response output")
+@click.option("-j", "--json", "as_json", is_flag=True, help="print the status code and the body as JSON")
+@click.option("-c", "--copy", "copy_output", is_flag=True, help="copy the output to the clipboard")
+@click.option("-C", "--code-only", "code_only", is_flag=True, help="print only the status code")
+@click.option("-B", "--body-only", "body_only", is_flag=True, help="print only the response body")
+def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
     """Send a saved request."""
     req = RequestManager.get(req_name)
+    body = _parse_body(str_body)
+    headers = _parse_headers(raw_headers)
 
-    body = json.loads(str_body)
+    # Without a body on the command line, a request that defines a body
+    # asks the user for a value for every expected field.
+    if str_body is None and req.body_base:
+        body = _prompt_body(req.body_base)
 
-    req.send(body=body, headers={})
+    resp = RequestManager.send(req, base_url=base_url, body=body, headers=headers)
+    output = format_response(resp, code_only=code_only, body_only=body_only, as_json=as_json)
+
+    if copy_output:
+        copied = copy_to_clipboard(output)
+
+        if copied and not quiet:
+            Logger.log("output copied to the clipboard")
+
+        if not copied:
+            Logger.warn("could not copy the output to the clipboard")
+
+    if not quiet:
+        Logger.raw(output)

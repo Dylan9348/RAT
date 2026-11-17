@@ -21,3 +21,8 @@ class Logger:
     @classmethod
     def success(cls, message: str) -> None:
         cls._print(Fore.CYAN, "SUCCESS", message)
+
+    @classmethod
+    def raw(cls, message: str) -> None:
+        """Print a message without prefix or color, for machine readable output."""
+        print(message)

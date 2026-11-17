@@ -1,18 +1,30 @@
+import json
 import re
 from pathlib import Path
 
 import pytest
+import requests
 
 from rat.core.method import Method
 from rat.core.request_body import BodyFieldType
 from rat.core.requests import Request
-from rat.sdk.request import RequestManager, format_request
+from rat.sdk.request import RequestManager, format_request, format_response
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text)
+
+
+class FakeResponse(requests.Response):
+    """Stand-in for requests.Response so tests never touch the network."""
+
+    def __init__(self, status_code: int = 200, reason: str = "OK", text: str = ""):
+        super().__init__()
+        self.status_code = status_code
+        self.reason = reason
+        self._content = text.encode("utf-8")
 
 
 class TestRequestManager:
@@ -131,6 +143,77 @@ class TestSaveNameValidation:
         assert not (rat_project / "requests" / f"{name}.rat.yaml").exists()
 
 
+@pytest.fixture
+def fake_request(monkeypatch) -> list[dict]:
+    """Replace the real HTTP call, record every call and answer a fake 201."""
+    calls = []
+
+    def _fake_request(method, endpoint, json=None, headers=None):
+        calls.append({"method": method, "endpoint": endpoint, "json": json, "headers": headers})
+        return FakeResponse(status_code=201, reason="Created", text="{\"id\": 1}")
+
+    monkeypatch.setattr("rat.sdk.request.requests.request", _fake_request)
+    return calls
+
+
+class TestRequestManagerSend:
+    def test_send_passes_method_endpoint_body_and_headers(self, make_request, fake_request):
+        req = make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users")
+
+        resp = RequestManager.send(req, body={"name": "naly"}, headers={"Accept": "application/json"})
+
+        assert resp.status_code == 201
+        assert fake_request == [
+            {
+                "method": Method.POST,
+                "endpoint": "https://api.example.com/users",
+                "json": {"name": "naly"},
+                "headers": {"Accept": "application/json"},
+            },
+        ]
+
+    def test_send_uses_the_complete_url(self, make_request, fake_request):
+        req = make_request(name="get-user", base_url="http://localhost:8080/", endpoint="users")
+
+        RequestManager.send(req)
+
+        assert fake_request[0]["endpoint"] == "http://localhost:8080/users"
+
+    def test_send_without_body_and_headers(self, make_request, fake_request):
+        req = make_request(name="get-user")
+
+        RequestManager.send(req)
+
+        assert fake_request[0]["json"] is None
+        assert fake_request[0]["headers"] is None
+
+    def test_send_base_url_overrides_the_saved_base_url(self, make_request, fake_request):
+        req = make_request(name="get-user", base_url="http://localhost:8080", endpoint="/users")
+
+        RequestManager.send(req, base_url="http://localhost:9090/")
+
+        assert fake_request[0]["endpoint"] == "http://localhost:9090/users"
+
+    def test_send_url_overrides_the_endpoint(self, make_request, fake_request):
+        req = make_request(name="get-post", endpoint="https://api.example.com/posts/1")
+
+        RequestManager.send(req, url="https://api.example.com/posts/2")
+
+        assert fake_request[0]["endpoint"] == "https://api.example.com/posts/2"
+
+    def test_send_network_error_exits(self, monkeypatch, make_request):
+        def broken_request(*args, **kwargs):
+            raise requests.ConnectionError("boom")
+
+        monkeypatch.setattr("rat.sdk.request.requests.request", broken_request)
+        req = make_request(name="get-user")
+
+        with pytest.raises(SystemExit) as exc_info:
+            RequestManager.send(req)
+
+        assert exc_info.value.code == 1
+
+
 class TestFormatRequest:
     def test_full_request(self):
         req = Request(
@@ -156,6 +239,13 @@ class TestFormatRequest:
         assert "- Accept" in out
         assert "AUTHORIZATION" in out
         assert "Bearer token-123" in out
+
+    def test_shows_the_complete_url(self):
+        req = Request(name="get-user", base_url="http://localhost:8080/", endpoint="auth", method=Method.GET)
+
+        out = strip_ansi(format_request(req))
+
+        assert "GET http://localhost:8080/auth" in out
 
     def test_minimal_request(self):
         req = Request(name="get-user", endpoint="https://api.example.com", method=Method.GET)
@@ -191,3 +281,36 @@ class TestFormatRequest:
         out = format_request(req)
 
         assert "Bearer" in out
+
+
+class TestFormatResponse:
+    def test_default_shows_status_line_and_body(self):
+        resp = FakeResponse(status_code=200, reason="OK", text="{\"id\": 1}")
+
+        out = format_response(resp)
+
+        assert out == "200 OK\n\n{\"id\": 1}"
+
+    def test_code_only(self):
+        resp = FakeResponse(status_code=404, reason="Not Found", text="")
+
+        assert format_response(resp, code_only=True) == "404"
+
+    def test_body_only(self):
+        resp = FakeResponse(status_code=200, text="plain text")
+
+        assert format_response(resp, body_only=True) == "plain text"
+
+    def test_as_json_parses_the_body(self):
+        resp = FakeResponse(status_code=201, text="{\"id\": 1}")
+
+        out = format_response(resp, as_json=True)
+
+        assert json.loads(out) == {"code": 201, "body": {"id": 1}}
+
+    def test_as_json_with_a_body_that_is_not_json(self):
+        resp = FakeResponse(status_code=200, text="plain text")
+
+        out = format_response(resp, as_json=True)
+
+        assert json.loads(out) == {"code": 200, "body": "plain text"}
