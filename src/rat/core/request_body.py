@@ -51,9 +51,9 @@ def parse_list(body: list) -> list[ParsedBody]:
     return [parse_value(value) for value in body]
 
 def parse(body: Any) -> ParsedBody:
-    if isinstance(body, dict):
+    if isinstance(body, dict) and body:
         return parse_dict(body)
-    elif isinstance(body, list):
+    elif isinstance(body, list) and body:
         return parse_list(body)
     else:
         return parse_value(body)

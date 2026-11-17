@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 
 from rat.core.method import Method
-from rat.core.requests import Request, RequestStorage, is_valid_name
+from rat.core.request_body import BodyFieldType
+from rat.core.requests import RequestStorage, is_valid_name
 
 
 class TestRequest:
@@ -18,27 +19,33 @@ class TestRequest:
         assert req.body_base == {}
         assert req.headers_required == []
 
-    def test_send_passes_method_endpoint_body_and_headers(self, monkeypatch, make_request):
-        captured = {}
+    def test_url_combines_base_url_and_endpoint(self, make_request):
+        req = make_request(name="get-user", base_url="https://api.example.com", endpoint="/users/1")
 
-        def fake_request(method, endpoint, data=None, headers=None):
-            captured.update(method=method, endpoint=endpoint, data=data, headers=headers)
-            return "sentinel-response"
+        assert req.url == "https://api.example.com/users/1"
 
-        monkeypatch.setattr("rat.core.requests.requests.request", fake_request)
+    @pytest.mark.parametrize(
+        "base_url, endpoint, expected",
+        [
+            ("http://localhost:8080/", "/auth", "http://localhost:8080/auth"),
+            ("http://localhost:6767", "auth", "http://localhost:6767/auth"),
+            ("http://localhost:8080/", "auth", "http://localhost:8080/auth"),
+            ("http://localhost:6767", "/auth", "http://localhost:6767/auth"),
+            ("http://localhost:8080/api/", "/v1/users", "http://localhost:8080/api/v1/users"),
+        ],
+    )
+    def test_url_normalizes_base_url_and_endpoint(self, make_request, base_url, endpoint, expected):
+        req = make_request(name="get-user", base_url=base_url, endpoint=endpoint)
 
-        req = make_request(
-            name="create-user",
-            endpoint="https://api.example.com/users",
-            method=Method.POST,
-        )
-        result = req.send({"name": "naly"}, {"Accept": "application/json"})
+        assert req.base_url == base_url.rstrip("/")
+        assert req.endpoint.startswith("/")
+        assert req.url == expected
 
-        assert result == "sentinel-response"
-        assert captured["method"] is Method.POST
-        assert captured["endpoint"] == "https://api.example.com/users"
-        assert captured["data"] == {"name": "naly"}
-        assert captured["headers"] == {"Accept": "application/json"}
+    def test_complete_endpoint_without_base_url_is_left_untouched(self, make_request):
+        req = make_request(name="get-user", endpoint="https://api.example.com/users/1")
+
+        assert req.base_url == ""
+        assert req.url == "https://api.example.com/users/1"
 
 
 class TestRequestStorage:
@@ -68,6 +75,18 @@ class TestRequestStorage:
 
     def test_load_missing_request_returns_none(self, rat_project: Path):
         assert RequestStorage.load("does-not-exist") is None
+
+    def test_save_converts_body_type_markers_to_plain_values(self, rat_project: Path, make_request):
+        req = make_request(
+            name="create-user",
+            body_base={"user": BodyFieldType.STRING, "tags": [BodyFieldType.INT]},
+        )
+
+        RequestStorage.save(req)
+
+        loaded = RequestStorage.load("create-user")
+        assert loaded is not None
+        assert loaded.body_base == {"user": "STRING", "tags": ["INT"]}
 
 
 class TestIsValidName:
