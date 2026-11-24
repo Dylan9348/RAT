@@ -107,7 +107,7 @@ def _prompt_body(body_example: Any) -> Any:
 
 @click.command
 @click.argument("name", type=str, required=True, metavar="<REQUEST-NAME>")
-@click.option("-e", "--endpoint", type=str, help="endpoint to call, it is appended to the base URL")
+@click.option("-e", "--endpoint", type=str, default="/", show_default=True, help="endpoint to call, it is appended to the base URL")
 @click.option("-u", "--base-url", "base_url", type=str, required=True, help="base URL of the API")
 @click.option("-d", "--description", type=str, help="describe the request")
 @click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")

@@ -134,7 +134,11 @@ class TestNewCommand:
         result = runner.invoke(cli, ["new", "-n", "get-user", "-e", "https://api.example.com", "-m", "GET"])
 
         assert result.exit_code == 0, result.output
-        assert RequestManager.get("get-user").body_base == {}
+        req = RequestManager.get("get-user")
+        assert req.body_base == {}
+        # Without -e the endpoint defaults to the API root.
+        assert req.endpoint == "/"
+        assert req.url == "https://api.example.com/"
 
     def test_base_url_option_sets_the_base_url(self, rat_project, runner):
         result = runner.invoke(
