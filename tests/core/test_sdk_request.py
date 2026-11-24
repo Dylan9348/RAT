@@ -218,6 +218,7 @@ class TestFormatRequest:
     def test_full_request(self):
         req = Request(
             name="create-user",
+            base_url="",
             endpoint="https://api.example.com/users",
             method=Method.POST,
             description="Creates a user",
@@ -248,7 +249,7 @@ class TestFormatRequest:
         assert "GET http://localhost:8080/auth" in out
 
     def test_minimal_request(self):
-        req = Request(name="get-user", endpoint="https://api.example.com", method=Method.GET)
+        req = Request(name="get-user", base_url="", endpoint="https://api.example.com", method=Method.GET)
 
         out = strip_ansi(format_request(req))
 
@@ -260,6 +261,7 @@ class TestFormatRequest:
     def test_nested_body_values(self):
         req = Request(
             name="create-user",
+            base_url="",
             endpoint="https://api.example.com",
             method=Method.POST,
             body_base={"user": {"name": "string"}, "tags": [BodyFieldType.INT]},
@@ -273,6 +275,7 @@ class TestFormatRequest:
     def test_authorization_without_value(self):
         req = Request(
             name="get-user",
+            base_url="",
             endpoint="https://api.example.com",
             method=Method.GET,
             authorization_type="Bearer",

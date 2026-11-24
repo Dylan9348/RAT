@@ -57,12 +57,13 @@ def make_request() -> Callable[..., Request]:
 
     def _factory(
         name: str | None = None,
+        base_url: str = "",
         endpoint: str = "https://api.example.com/users/1",
         method: Method = Method.GET,
         **overrides,
     ) -> Request:
         if name is None:
             name = f"request-{next(counter)}"
-        return Request(name=name, endpoint=endpoint, method=method, **overrides)
+        return Request(name=name, base_url=base_url, endpoint=endpoint, method=method, **overrides)
 
     return _factory
