@@ -38,7 +38,7 @@ class TestSendRealRequests:
     def test_send_get_request(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
 
-        result = runner.invoke(cli, ["send", "-r", "get-post", "-j"])
+        result = runner.invoke(cli, ["send", "get-post", "-j"])
 
         assert result.exit_code == 0, result.output
         parsed = json.loads(result.output)
@@ -50,7 +50,7 @@ class TestSendRealRequests:
 
         result = runner.invoke(
             cli,
-            ["send", "-r", "create-post", "-b", "{\"title\": \"hello\", \"body\": \"world\", \"userId\": 1}", "-j"],
+            ["send", "create-post", "-b", "{\"title\": \"hello\", \"body\": \"world\", \"userId\": 1}", "-j"],
         )
 
         assert result.exit_code == 0, result.output
@@ -61,7 +61,7 @@ class TestSendRealRequests:
     def test_url_option_overrides_the_saved_endpoint(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
 
-        result = runner.invoke(cli, ["send", "-r", "get-post", "-u", f"{JSONPLACEHOLDER}/posts/2", "-B"])
+        result = runner.invoke(cli, ["send", "get-post", "-u", f"{JSONPLACEHOLDER}/posts/2", "-B"])
 
         assert result.exit_code == 0, result.output
         body = json.loads(result.output)
@@ -70,7 +70,7 @@ class TestSendRealRequests:
     def test_code_only_prints_the_status_code(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
 
-        result = runner.invoke(cli, ["send", "-r", "get-post", "-C"])
+        result = runner.invoke(cli, ["send", "get-post", "-C"])
 
         assert result.exit_code == 0, result.output
         assert result.output.strip() == "200"
