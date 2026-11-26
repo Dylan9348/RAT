@@ -4,7 +4,7 @@ from colorama import Fore
 class Logger:
     @staticmethod
     def _print(fore: str, type: str, message: str) -> None:
-        print(f"{fore}{type}{Fore.RESET} {message}")
+        print(f"[{fore}{type}{Fore.RESET}] {message}")
 
     @classmethod
     def log(cls, message: str) -> None:
@@ -19,8 +19,8 @@ class Logger:
         cls._print(Fore.YELLOW, "WARNING", message)
 
     @classmethod
-    def success(cls, message: str) -> None:
-        cls._print(Fore.CYAN, "SUCCESS", message)
+    def ok(cls, message: str) -> None:
+        cls._print(Fore.CYAN, "OK", message)
 
     @classmethod
     def raw(cls, message: str) -> None:

@@ -7,4 +7,4 @@ from ..helpers.formatting import Logger
 @click.command
 def init():
     initialize()
-    Logger.success("initialized")
+    Logger.ok("initialized")

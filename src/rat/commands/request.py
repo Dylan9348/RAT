@@ -147,7 +147,7 @@ def rm(request: str, yes: bool):
 
     RequestManager.remove(request)
 
-    Logger.success("removed")
+    Logger.ok("removed")
 
 
 @click.command
@@ -183,7 +183,7 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base
         req.description = new_description
 
     RequestManager.edit(req_name, req)
-    Logger.success(f"request \"{req.name}\" updated")
+    Logger.ok(f"request \"{req.name}\" updated")
 
 
 @click.command
