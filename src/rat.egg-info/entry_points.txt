@@ -1,2 +1,0 @@
-[console_scripts]
-rat = rat.cli:cli

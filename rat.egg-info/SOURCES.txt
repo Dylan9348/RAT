@@ -1,6 +1,0 @@
-pyproject.toml
-rat.egg-info/PKG-INFO
-rat.egg-info/SOURCES.txt
-rat.egg-info/dependency_links.txt
-rat.egg-info/requires.txt
-rat.egg-info/top_level.txt
