@@ -1,7 +1,7 @@
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import yaml
 
@@ -42,6 +42,18 @@ def _validate_endpoint(endpoint: str) -> str:
         endpoint = f"/{endpoint}"
 
     return endpoint
+
+
+def _normalize_base_url(base_url: str) -> str:
+    """Keep only the base URL, dropping the query, fragment and trailing slash.
+
+    A path prefix such as `/api` or `/v2` is preserved because it is part of
+    the base URL.
+    """
+    parts = urlsplit(base_url)
+    path = parts.path.rstrip("/")
+
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
 def _extract_path_params(endpoint: str) -> list[PathParam]:
@@ -94,16 +106,15 @@ class Request:
     path_params: list[PathParam] = field(init=False, default_factory=list)
 
     def __post_init__(self):
-        """Normalize the base URL and find the endpoint's path parameters."""
-        if self.base_url.endswith("/"):
-            self.base_url = self.base_url.rstrip("/")
-
+        """Find the endpoint's path parameters."""
         self._update_path_params()
 
     def __setattr__(self, name: str, value):
-        """Validate the endpoint and refresh path params whenever it changes."""
+        """Validate and normalize fields whenever they change."""
         if name == "endpoint":
             value = _validate_endpoint(value)
+        elif name == "base_url":
+            value = _normalize_base_url(value)
         elif name == "query_params":
             # YAML stores query params as plain dicts; rebuild the dataclasses
             # so Request.query_params always holds QueryParam objects.

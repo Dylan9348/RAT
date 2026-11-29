@@ -7,6 +7,7 @@ import requests
 from colorama import Fore
 
 from rat.core.method import Method
+from rat.core.query_param import QueryParam
 from rat.core.request_body import BodyFieldType
 from rat.core.requests import Request
 from rat.sdk.request import RequestManager, format_request, format_response
@@ -195,12 +196,38 @@ class TestRequestManagerSend:
 
         assert fake_request[0]["endpoint"] == "http://localhost:9090/users"
 
-    def test_send_url_overrides_the_endpoint(self, make_request, fake_request):
-        req = make_request(name="get-post", endpoint="/posts/1")
+    def test_send_appends_query_params(self, make_request, fake_request):
+        req = make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[
+                QueryParam(name="a", value="b", required=True),
+                QueryParam(name="c", value="d", required=True),
+            ],
+        )
 
-        RequestManager.send(req, url="https://api.example.com/posts/2")
+        RequestManager.send(req)
 
-        assert fake_request[0]["endpoint"] == "https://api.example.com/posts/2"
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?a=b&c=d"
+
+    def test_send_base_url_override_appends_query_params(self, make_request, fake_request):
+        req = make_request(
+            name="search",
+            base_url="http://localhost:8080",
+            endpoint="/search",
+            query_params=[QueryParam(name="a", value="b", required=True)],
+        )
+
+        RequestManager.send(req, base_url="http://localhost:9090/")
+
+        assert fake_request[0]["endpoint"] == "http://localhost:9090/search?a=b"
+
+    def test_send_base_url_override_drops_query_and_fragment(self, make_request, fake_request):
+        req = make_request(name="search", endpoint="/search")
+
+        RequestManager.send(req, base_url="https://api.example.com/v2/?x=1#frag")
+
+        assert fake_request[0]["endpoint"] == "https://api.example.com/v2/search"
 
     def test_send_network_error_exits(self, monkeypatch, make_request):
         def broken_request(*args, **kwargs):
@@ -261,6 +288,49 @@ class TestFormatRequest:
 
         assert f"{Fore.CYAN}{{id}}{Fore.RESET}" in out
         assert "http://localhost:8080/users/" in strip_ansi(out)
+
+    def test_shows_query_params(self):
+        req = Request(
+            name="search",
+            base_url="https://api.example.com",
+            endpoint="/search",
+            method=Method.GET,
+            query_params=[
+                QueryParam(name="a", value="b", required=True),
+                QueryParam(name="c", value="", required=True),
+            ],
+        )
+
+        out = strip_ansi(format_request(req))
+
+        assert "GET https://api.example.com/search?a=b&c=" in out
+
+    def test_shows_required_query_params_without_a_value(self):
+        req = Request(
+            name="search",
+            base_url="https://api.example.com",
+            endpoint="/search",
+            method=Method.GET,
+            query_params=[QueryParam(name="q", value=None, required=True)],
+        )
+
+        out = strip_ansi(format_request(req))
+
+        assert "GET https://api.example.com/search?q" in out
+
+    def test_omits_unselected_optional_query_params(self):
+        req = Request(
+            name="search",
+            base_url="https://api.example.com",
+            endpoint="/search",
+            method=Method.GET,
+            query_params=[QueryParam(name="c", value=None, required=False)],
+        )
+
+        out = strip_ansi(format_request(req))
+
+        assert "GET https://api.example.com/search" in out
+        assert "?c=" not in out
 
     def test_minimal_request(self):
         req = Request(name="get-user", base_url="https://api.example.com", endpoint="/", method=Method.GET)

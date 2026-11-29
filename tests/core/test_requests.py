@@ -44,6 +44,24 @@ class TestRequest:
         assert req.endpoint.startswith("/")
         assert req.url == expected
 
+    def test_base_url_drops_query_and_fragment(self, make_request):
+        req = make_request(base_url="https://api.example.com/v2/?x=1#frag")
+
+        assert req.base_url == "https://api.example.com/v2"
+
+    def test_base_url_drops_the_trailing_slash(self, make_request):
+        req = make_request(base_url="https://api.example.com/api/")
+
+        assert req.base_url == "https://api.example.com/api"
+
+    def test_base_url_assignment_is_normalized(self, make_request):
+        req = make_request()
+
+        req.base_url = "https://api.example.com/v2/?x=1"
+
+        assert req.base_url == "https://api.example.com/v2"
+
+
 class TestRequestEndpointValidation:
     def test_adds_a_leading_slash(self, make_request):
         req = make_request(name="get-user", endpoint="users/1")

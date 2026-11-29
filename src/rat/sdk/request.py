@@ -7,7 +7,7 @@ from requests import Response
 
 from ..core import context
 from ..core.request_body import BodyFieldType
-from ..core.requests import Request, RequestStorage, is_valid_name
+from ..core.requests import Request, RequestStorage, _normalize_base_url, is_valid_name
 from ..helpers.formatting import Logger
 
 
@@ -91,7 +91,6 @@ class RequestManager:
     @staticmethod
     def send(
         req: Request,
-        url: str | None = None,
         body: dict | list | None = None,
         headers: dict | None = None,
         base_url: str | None = None,
@@ -99,14 +98,10 @@ class RequestManager:
         """Send the request and return the raw response.
 
         `base_url` overrides the base URL saved in the request when it is
-        given, while `url` overrides the complete target URL.
+        given. The endpoint and query string are always appended to it.
         """
-        if base_url is not None:
-            target = f"{base_url.rstrip('/')}{req.endpoint}"
-        elif url is not None:
-            target = url
-        else:
-            target = req.url
+        base = _normalize_base_url(base_url) if base_url is not None else req.base_url
+        target = f"{base}{req.endpoint}{req._parse_query_params()}"
 
         try:
             return requests.request(req.method, target, json=body, headers=headers)
@@ -136,6 +131,8 @@ def format_request(req: Request) -> str:
     for param in req.path_params:
         param.route = url
         url = param.highlight()
+
+    url += req._parse_query_params()
 
     lines = [f"{Fore.LIGHTWHITE_EX}{req.method!s}{Fore.RESET} {url}"]
 
