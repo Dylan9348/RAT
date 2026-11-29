@@ -4,6 +4,7 @@ import pytest
 
 from rat.core.method import Method
 from rat.core.path_param import PathParam
+from rat.core.query_param import QueryParam
 from rat.core.request_body import BodyFieldType
 from rat.core.requests import Request, RequestStorage, is_valid_name
 
@@ -19,6 +20,7 @@ class TestRequest:
 
         assert req.body_base == {}
         assert req.headers_required == []
+        assert req.query_params == []
 
     def test_url_combines_base_url_and_endpoint(self, make_request):
         req = make_request(name="get-user", base_url="https://api.example.com", endpoint="/users/1")
@@ -41,7 +43,6 @@ class TestRequest:
         assert req.base_url == base_url.rstrip("/")
         assert req.endpoint.startswith("/")
         assert req.url == expected
-
 
 class TestRequestEndpointValidation:
     def test_adds_a_leading_slash(self, make_request):
@@ -156,6 +157,80 @@ class TestRequestPathParams:
             Request(name="get-user", method=Method.GET, base_url="", endpoint="/", path_params=[])
 
 
+class TestRequestQueryParams:
+    def test_defaults_to_an_empty_list(self, make_request):
+        assert make_request().query_params == []
+
+    def test_stores_query_params_from_the_constructor(self, make_request):
+        params = [
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="c", value=None, required=False),
+        ]
+
+        req = make_request(query_params=params)
+
+        assert req.query_params == params
+
+    def test_builds_the_query_string(self, make_request):
+        req = make_request(query_params=[
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="c", value="d", required=True),
+        ])
+
+        assert req._parse_query_params() == "?a=b&c=d"
+
+    def test_empty_values_are_sent(self, make_request):
+        req = make_request(query_params=[QueryParam(name="a", value="", required=True)])
+
+        assert req._parse_query_params() == "?a="
+
+    def test_unselected_optional_params_are_omitted(self, make_request):
+        req = make_request(query_params=[
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="c", value=None, required=False),
+        ])
+
+        assert req._parse_query_params() == "?a=b"
+
+    def test_required_params_without_a_value_are_shown_by_name(self, make_request):
+        req = make_request(query_params=[
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="q", value=None, required=True),
+        ])
+
+        assert req._parse_query_params() == "?a=b&q"
+
+    def test_duplicate_names_are_preserved(self, make_request):
+        req = make_request(query_params=[
+            QueryParam(name="tag", value="a", required=True),
+            QueryParam(name="tag", value="b", required=True),
+        ])
+
+        assert req._parse_query_params() == "?tag=a&tag=b"
+
+    def test_query_values_are_url_encoded(self, make_request):
+        req = make_request(query_params=[QueryParam(name="q", value="hello world", required=True)])
+
+        assert req._parse_query_params() == "?q=hello+world"
+
+    def test_url_does_not_include_the_query_string(self, make_request):
+        req = make_request(endpoint="/search", query_params=[QueryParam(name="a", value="b", required=True)])
+
+        assert req.url == "https://api.example.com/search"
+
+    def test_accepts_query_params_as_dicts(self, make_request):
+        req = make_request(query_params=[{"name": "a", "value": "b", "required": True}])
+
+        assert req.query_params == [QueryParam(name="a", value="b", required=True)]
+
+    def test_assignment_normalizes_dicts(self, make_request):
+        req = make_request()
+
+        req.query_params = [{"name": "a", "value": "b", "required": False}]
+
+        assert req.query_params == [QueryParam(name="a", value="b", required=False)]
+
+
 class TestRequestStorage:
     def test_save_and_load_roundtrip(self, rat_project: Path, make_request):
         req = make_request(
@@ -198,6 +273,33 @@ class TestRequestStorage:
 
         assert "path_params" not in saved
         assert "endpoint: /users/{id}" in saved
+
+    def test_query_params_are_saved_and_loaded(self, rat_project: Path, make_request):
+        req = make_request(
+            name="search",
+            query_params=[
+                QueryParam(name="a", value="b", required=True),
+                QueryParam(name="c", value=None, required=False),
+            ],
+        )
+        RequestStorage.save(req)
+
+        saved = req.route.read_text()
+        loaded = RequestStorage.load("search")
+
+        assert "query_params" in saved
+        assert loaded is not None
+        assert loaded.query_params == req.query_params
+
+    def test_load_without_query_params_defaults_to_empty(self, rat_project: Path):
+        (rat_project / "requests" / "legacy.rat.yaml").write_text(
+            "name: legacy\nmethod: GET\nbase_url: https://api.example.com\nendpoint: /users\n"
+        )
+
+        loaded = RequestStorage.load("legacy")
+
+        assert loaded is not None
+        assert loaded.query_params == []
 
     def test_load_missing_request_returns_none(self, rat_project: Path):
         assert RequestStorage.load("does-not-exist") is None

@@ -1,12 +1,14 @@
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import urlencode
 
 import yaml
 
 from . import context
 from .method import Method
 from .path_param import PathParam
+from .query_param import QueryParam
 from .request_body import BodyFieldType, ParsedBody
 
 # Request names become file names under .RAT/requests, so they must not
@@ -88,6 +90,7 @@ class Request:
     headers_required: list[str] = field(default_factory=list)
     authorization_type: str | None = None
     authorization_value: str | None = None
+    query_params: list[QueryParam] = field(default_factory=list)
     path_params: list[PathParam] = field(init=False, default_factory=list)
 
     def __post_init__(self):
@@ -101,6 +104,13 @@ class Request:
         """Validate the endpoint and refresh path params whenever it changes."""
         if name == "endpoint":
             value = _validate_endpoint(value)
+        elif name == "query_params":
+            # YAML stores query params as plain dicts; rebuild the dataclasses
+            # so Request.query_params always holds QueryParam objects.
+            value = [
+                param if isinstance(param, QueryParam) else QueryParam(**param)
+                for param in (value or [])
+            ]
 
         object.__setattr__(self, name, value)
 
@@ -111,13 +121,35 @@ class Request:
     def _update_path_params(self):
         self.path_params = _extract_path_params(self.endpoint)
 
+    def _parse_query_params(self) -> str:
+        """Build the query string from the request's query parameters.
+
+        A required parameter without a value is rendered as a bare `name` so
+        `rat show` still displays it; `rat send` fills it before sending.
+        Optional parameters without a value are omitted.
+        """
+        parts: list[str] = []
+
+        for param in self.query_params:
+            if param.value is None:
+                if param.required:
+                    parts.append(urlencode([(param.name, "")])[:-1])
+                continue
+
+            parts.append(urlencode([(param.name, param.value)]))
+
+        if not parts:
+            return ""
+
+        return f"?{'&'.join(parts)}"
+
     @property
     def route(self) -> Path:
         return context.get_rat_directory() / "requests" / f"{self.name}.rat.yaml"
 
     @property
     def url(self) -> str:
-        """The complete URL the request calls."""
+        """The complete URL the request calls, without the query string."""
         return self.base_url + self.endpoint
 
 
