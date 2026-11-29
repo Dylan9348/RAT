@@ -400,6 +400,168 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         assert fake_request[0]["endpoint"] == "http://localhost:8080/auth"
 
+    def test_path_param_option_replaces_the_placeholder(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "id=123"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/123"
+
+    def test_long_path_param_option_replaces_the_placeholder(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "--path-param", "id=123"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/123"
+
+    def test_multiple_path_params_are_replaced(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-post",
+            base_url="https://api.example.com",
+            endpoint="/users/{user_id}/posts/{post_id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-post", "-p", "user_id=7", "-p", "post_id=42"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/7/posts/42"
+
+    def test_missing_path_param_prompts_for_a_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user"], input="123\n")
+
+        assert result.exit_code == 0, result.output
+        assert "/users/{id}" in strip_ansi(result.output)
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/123"
+
+    def test_provided_path_param_skips_the_prompt(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "id=123"], input="")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/123"
+
+    def test_only_missing_path_params_are_prompted(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-post",
+            base_url="https://api.example.com",
+            endpoint="/users/{user_id}/posts/{post_id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-post", "-p", "user_id=7"], input="42\n")
+
+        assert result.exit_code == 0, result.output
+        output = strip_ansi(result.output)
+        assert "/users/7/posts/{post_id}" in output
+        assert "/users/{user_id}" not in output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/7/posts/42"
+
+    def test_invalid_path_param_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user", endpoint="/users/{id}"))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "just-a-name"])
+
+        assert result.exit_code == 1
+        assert "must look like name=value" in result.output
+        assert fake_request == []
+
+    def test_path_param_value_may_contain_equals(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-token",
+            base_url="https://api.example.com",
+            endpoint="/tokens/{token}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-token", "-p", "token=a=b"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/tokens/a=b"
+
+    def test_path_param_name_and_value_are_trimmed(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "  id = 123  "])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/123"
+
+    def test_path_params_work_with_a_base_url_override(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "id=123", "-u", "https://other.example.com/"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://other.example.com/users/123"
+
+    def test_path_param_value_with_repeated_slashes_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-file",
+            base_url="https://api.example.com",
+            endpoint="/files/{path}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-file", "-p", "path=a//b"])
+
+        assert result.exit_code == 1
+        assert "consecutive slashes" in result.output
+        assert fake_request == []
+
+    def test_path_param_value_with_query_parameters_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            base_url="https://api.example.com",
+            endpoint="/users/{id}",
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user", "-p", "id=1?expand=posts"])
+
+        assert result.exit_code == 1
+        assert "query parameters" in result.output
+        assert fake_request == []
+
+    def test_path_params_and_body_are_prompted_in_order(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="create-post",
+            method=Method.POST,
+            base_url="https://api.example.com",
+            endpoint="/users/{id}/posts",
+            body_base={"title": "string"},
+        ))
+
+        result = runner.invoke(cli, ["send", "create-post"], input="7\nhello\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/7/posts"
+        assert fake_request[0]["json"] == {"title": "hello"}
+
     def test_base_url_overrides_the_saved_base_url(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="login", base_url="http://localhost:8080", endpoint="/auth"))
 

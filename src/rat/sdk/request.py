@@ -132,7 +132,12 @@ def _format_body_value(value) -> str:
 
 def format_request(req: Request) -> str:
     """Render a request as a human readable summary."""
-    lines = [f"{Fore.LIGHTWHITE_EX}{req.method!s}{Fore.RESET} {req.url}"]
+    url = req.url
+    for param in req.path_params:
+        param.route = url
+        url = param.highlight()
+
+    lines = [f"{Fore.LIGHTWHITE_EX}{req.method!s}{Fore.RESET} {url}"]
 
     if req.description:
         lines.append(f"  {req.description}")

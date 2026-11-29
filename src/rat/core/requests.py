@@ -6,6 +6,7 @@ import yaml
 
 from . import context
 from .method import Method
+from .path_param import PathParam
 from .request_body import BodyFieldType, ParsedBody
 
 # Request names become file names under .RAT/requests, so they must not
@@ -41,6 +42,27 @@ def _validate_endpoint(endpoint: str) -> str:
     return endpoint
 
 
+def _extract_path_params(endpoint: str) -> list[PathParam]:
+    """Find every `{name}` segment in the endpoint, in route order."""
+    segments = [segment for segment in endpoint.split("/") if segment]
+    path_params: list[PathParam] = []
+    seen_names: set[str] = set()
+
+    for segment in segments:
+        if not (segment.startswith("{") and segment.endswith("}")):
+            continue
+
+        name = segment[1:-1]
+
+        if name in seen_names:
+            raise ValueError(f'duplicate path parameter "{name}" in endpoint "{endpoint}"')
+
+        seen_names.add(name)
+        path_params.append(PathParam(name=name, route=endpoint))
+
+    return path_params
+
+
 def _body_to_plain(body):
     """Turn BodyFieldType markers into plain strings so yaml can store them."""
     if isinstance(body, BodyFieldType):
@@ -66,18 +88,28 @@ class Request:
     headers_required: list[str] = field(default_factory=list)
     authorization_type: str | None = None
     authorization_value: str | None = None
+    path_params: list[PathParam] = field(init=False, default_factory=list)
 
     def __post_init__(self):
-        """Normalize the base URL."""
+        """Normalize the base URL and find the endpoint's path parameters."""
         if self.base_url.endswith("/"):
             self.base_url = self.base_url.rstrip("/")
 
+        self._update_path_params()
+
     def __setattr__(self, name: str, value):
-        """Validate the endpoint whenever it changes."""
+        """Validate the endpoint and refresh path params whenever it changes."""
         if name == "endpoint":
             value = _validate_endpoint(value)
 
         object.__setattr__(self, name, value)
+
+        # During __init__ the path_params field may not exist yet.
+        if name == "endpoint" and "path_params" in self.__dict__:
+            self._update_path_params()
+
+    def _update_path_params(self):
+        self.path_params = _extract_path_params(self.endpoint)
 
     @property
     def route(self) -> Path:
@@ -93,6 +125,8 @@ class RequestStorage:
     @staticmethod
     def save(req: Request):
         data = asdict(req)
+        # Path params are derived from the endpoint, so they are not stored.
+        data.pop("path_params", None)
         # Method is a StrEnum, which yaml cannot serialize directly.
         data["method"] = str(req.method)
         data["body_base"] = _body_to_plain(req.body_base)
@@ -110,6 +144,7 @@ class RequestStorage:
 
         yaml_object = req_file.read_text()
         data_object = yaml.safe_load(yaml_object)
+        data_object.pop("path_params", None)
         req = Request(**data_object)
 
         return req

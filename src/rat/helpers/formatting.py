@@ -1,3 +1,5 @@
+import sys
+
 from colorama import Fore
 
 
@@ -26,3 +28,11 @@ class Logger:
     def raw(cls, message: str) -> None:
         """Print a message without prefix or color, for machine readable output."""
         print(message)
+
+    @classmethod
+    def clear_line(cls) -> None:
+        """Move up one line and erase it, so a prompt can be replaced in place."""
+        if not sys.stdout.isatty():
+            return
+
+        print("\033[1A\033[2K\r", end="", flush=True)

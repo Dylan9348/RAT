@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import requests
+from colorama import Fore
 
 from rat.core.method import Method
 from rat.core.request_body import BodyFieldType
@@ -247,6 +248,19 @@ class TestFormatRequest:
         out = strip_ansi(format_request(req))
 
         assert "GET http://localhost:8080/auth" in out
+
+    def test_highlights_path_parameters(self):
+        req = Request(
+            name="get-user",
+            base_url="http://localhost:8080",
+            endpoint="/users/{id}",
+            method=Method.GET,
+        )
+
+        out = format_request(req)
+
+        assert f"{Fore.CYAN}{{id}}{Fore.RESET}" in out
+        assert "http://localhost:8080/users/" in strip_ansi(out)
 
     def test_minimal_request(self):
         req = Request(name="get-user", base_url="https://api.example.com", endpoint="/", method=Method.GET)

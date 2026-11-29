@@ -39,6 +39,37 @@ def _parse_headers(raw_headers: tuple[str, ...]) -> dict[str, str]:
     return headers
 
 
+def _parse_path_params(raw_path_params: tuple[str, ...]) -> dict[str, str]:
+    """Turn the --path-param "name=value" strings into a dict."""
+    path_params: dict[str, str] = {}
+
+    for raw_param in raw_path_params:
+        if "=" not in raw_param:
+            Logger.error(f"invalid path parameter \"{raw_param}\", it must look like name=value")
+            sys.exit(1)
+
+        name, value = raw_param.split("=", 1)
+        path_params[name.strip()] = value.strip()
+
+    return path_params
+
+
+def _fill_path_params(req: Request, provided: dict[str, str]) -> str:
+    """Ask for missing values in route order, previewing the route as it fills."""
+    route = req.endpoint
+
+    for param in req.path_params:
+        param.route = route
+
+        if param.name not in provided:
+            provided[param.name] = click.prompt(param.highlight())
+            Logger.clear_line()
+
+        route = param.fill(provided[param.name])
+
+    return route
+
+
 def _marker_of(example: Any) -> BodyFieldType:
     """Normalize a stored body marker (enum or plain string) to BodyFieldType."""
     if isinstance(example, BodyFieldType):
@@ -214,17 +245,26 @@ def show(req_name: str):
 @click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-b", "--body", "str_body", type=str, help="request body as a JSON string")
 @click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="extra header as name=value, repeat it for more headers")
+@click.option("-p", "--path-param", "raw_path_params", type=str, multiple=True, help="path parameter as name=value, repeat it for more parameters")
 @click.option("-u", "--base-url", "base_url", type=str, help="call this base URL instead of the saved one")
 @click.option("-q", "--quiet", "--silent", "quiet", is_flag=True, help="do not print the response output")
 @click.option("-j", "--json", "as_json", is_flag=True, help="print the status code and the body as JSON")
 @click.option("-c", "--copy", "copy_output", is_flag=True, help="copy the output to the clipboard")
 @click.option("-C", "--code-only", "code_only", is_flag=True, help="print only the status code")
 @click.option("-B", "--body-only", "body_only", is_flag=True, help="print only the response body")
-def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
+def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_path_params: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
     """Send a saved request."""
     req = RequestManager.get(req_name)
     body = _parse_body(str_body)
     headers = _parse_headers(raw_headers)
+    path_params = _parse_path_params(raw_path_params)
+
+    # Missing path parameters are asked for, just like missing body fields.
+    try:
+        req.endpoint = _fill_path_params(req, path_params)
+    except ValueError as error:
+        Logger.error(str(error))
+        sys.exit(1)
 
     # Without a body on the command line, a request that defines a body
     # asks the user for a value for every expected field.

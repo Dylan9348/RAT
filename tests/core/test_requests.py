@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from rat.core.method import Method
+from rat.core.path_param import PathParam
 from rat.core.request_body import BodyFieldType
 from rat.core.requests import Request, RequestStorage, is_valid_name
 
@@ -105,6 +106,56 @@ class TestRequestEndpointValidation:
         assert req.endpoint == "/users/{id}"
 
 
+class TestRequestPathParams:
+    def test_initializes_from_the_endpoint(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        assert len(req.path_params) == 1
+        param = req.path_params[0]
+        assert isinstance(param, PathParam)
+        assert param.name == "id"
+        assert param.route == "/users/{id}"
+
+    def test_keeps_the_route_order(self, make_request):
+        req = make_request(name="get-post", endpoint="/users/{user_id}/posts/{post_id}")
+
+        assert [param.name for param in req.path_params] == ["user_id", "post_id"]
+
+    def test_endpoint_without_parameters_has_an_empty_list(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/1")
+
+        assert req.path_params == []
+
+    def test_updates_when_the_endpoint_changes(self, make_request):
+        req = make_request(name="get-user", endpoint="/users")
+
+        req.endpoint = "/posts/{post_id}"
+
+        assert [param.name for param in req.path_params] == ["post_id"]
+        assert req.path_params[0].route == "/posts/{post_id}"
+
+    def test_clears_when_the_new_endpoint_has_no_parameters(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        req.endpoint = "/users/1"
+
+        assert req.path_params == []
+
+    def test_duplicate_parameter_names_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="duplicate path parameter"):
+            make_request(name="get-user", endpoint="/users/{id}/posts/{id}")
+
+    def test_duplicates_are_rejected_when_the_endpoint_changes(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        with pytest.raises(ValueError, match="duplicate path parameter"):
+            req.endpoint = "/posts/{id}/comments/{id}"
+
+    def test_path_params_cannot_be_passed_to_the_constructor(self):
+        with pytest.raises(TypeError):
+            Request(name="get-user", method=Method.GET, base_url="", endpoint="/", path_params=[])
+
+
 class TestRequestStorage:
     def test_save_and_load_roundtrip(self, rat_project: Path, make_request):
         req = make_request(
@@ -129,6 +180,24 @@ class TestRequestStorage:
         assert loaded.method == Method.POST
         assert loaded.body_base == {"name": "string", "age": "int"}
         assert loaded.headers_required == ["Authorization"]
+
+    def test_path_params_are_rebuilt_after_loading(self, rat_project: Path, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+        RequestStorage.save(req)
+
+        loaded = RequestStorage.load("get-user")
+
+        assert loaded == req
+        assert [param.name for param in loaded.path_params] == ["id"]
+
+    def test_path_params_are_not_stored_in_the_file(self, rat_project: Path, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+        RequestStorage.save(req)
+
+        saved = req.route.read_text()
+
+        assert "path_params" not in saved
+        assert "endpoint: /users/{id}" in saved
 
     def test_load_missing_request_returns_none(self, rat_project: Path):
         assert RequestStorage.load("does-not-exist") is None
