@@ -5,6 +5,7 @@ from typing import Any
 import click
 
 from ..core.method import Method
+from ..core.query_param import QueryParam
 from ..core.request_body import BodyFieldType, parse, verify
 from ..core.requests import Request
 from ..helpers.clipboard import copy_to_clipboard
@@ -54,6 +55,46 @@ def _parse_path_params(raw_path_params: tuple[str, ...]) -> dict[str, str]:
     return path_params
 
 
+def _parse_query_params(
+    raw_query_params: tuple[str, ...],
+    optional_query_params: tuple[str, ...],
+) -> list[QueryParam]:
+    """Turn the --query-param and --optional-query-param strings into QueryParam objects.
+
+    A required parameter is stored as `name` (its value is asked for when the
+    request is sent) or as `name=value` (the value is already known). An
+    optional parameter is stored as a bare name and is only included when the
+    user accepts it when sending.
+    """
+    query_params: list[QueryParam] = []
+
+    for raw_param in raw_query_params:
+        if "=" in raw_param:
+            name, value = raw_param.split("=", 1)
+            name = name.strip()
+            value = value.strip()
+        else:
+            name = raw_param.strip()
+            value = None
+
+        if not name:
+            Logger.error(f"invalid query parameter \"{raw_param}\", the name cannot be empty")
+            sys.exit(1)
+
+        query_params.append(QueryParam(name=name, value=value, required=True))
+
+    for raw_name in optional_query_params:
+        name = raw_name.strip()
+
+        if not name or "=" in name:
+            Logger.error(f"invalid optional query parameter \"{raw_name}\", it must be only a name")
+            sys.exit(1)
+
+        query_params.append(QueryParam(name=name, value=None, required=False))
+
+    return query_params
+
+
 def _fill_path_params(req: Request, provided: dict[str, str]) -> str:
     """Ask for missing values in route order, previewing the route as it fills."""
     route = req.endpoint
@@ -68,6 +109,28 @@ def _fill_path_params(req: Request, provided: dict[str, str]) -> str:
         route = param.fill(provided[param.name])
 
     return route
+
+
+def _resolve_query_params(req: Request) -> None:
+    """Fill the values of the query parameters before sending.
+
+    Required parameters always ask for a value when none is stored. Optional
+    parameters first ask whether to use them and then, if accepted, ask for a
+    value when none is stored.
+    """
+    for param in req.query_params:
+        if param.required:
+            if param.value is None:
+                param.value = click.prompt(param.name, default="", show_default=False)
+
+            continue
+
+        if not click.confirm(f'do you wanna use the query parameter "{param.name}"?', default=False):
+            param.value = None
+            continue
+
+        if param.value is None:
+            param.value = click.prompt(param.name, default="", show_default=False)
 
 
 def _marker_of(example: Any) -> BodyFieldType:
@@ -143,7 +206,18 @@ def _prompt_body(body_example: Any) -> Any:
 @click.option("-d", "--description", type=str, help="describe the request")
 @click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
 @click.option("-b", "--body", "str_body", type=str, help="example body as a JSON string of any type, it defines the expected fields")
-def new(name: str, endpoint: str, base_url: str, description: str, method: Method, str_body: str | None):
+@click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="required query parameter as name or name=value, repeat it for more parameters")
+@click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="optional query parameter name, repeat it for more parameters")
+def new(
+    name: str,
+    endpoint: str,
+    base_url: str,
+    description: str,
+    method: Method,
+    str_body: str | None,
+    raw_query_params: tuple[str, ...],
+    optional_query_params: tuple[str, ...],
+):
     """Create and save a new request."""
     body = _parse_body(str_body)
 
@@ -151,9 +225,18 @@ def new(name: str, endpoint: str, base_url: str, description: str, method: Metho
     # An explicit JSON null is a valid body (parsed as ANY), so the guard
     # checks the CLI option instead of the parsed value.
     body_base = parse(body) if str_body is not None else {}
+    query_params = _parse_query_params(raw_query_params, optional_query_params)
 
     try:
-        req = Request(name, method, base_url, endpoint, description, body_base=body_base)
+        req = Request(
+            name,
+            method,
+            base_url,
+            endpoint,
+            description,
+            body_base=body_base,
+            query_params=query_params,
+        )
     except ValueError as error:
         Logger.error(str(error))
         sys.exit(1)
@@ -193,7 +276,18 @@ def rm(request: str, yes: bool):
 @click.option("-u", "--base-url", "new_base_url", type=str, help="new base URL")
 @click.option("-m", "--method", "new_method", type=str, help="new HTTP method")
 @click.option("-d", "--description", "new_description", type=str, help="new description")
-def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base_url: str | None, new_method: str | None, new_description: str | None):
+@click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="replace query params with required names or name=value pairs, repeat it for more parameters")
+@click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="replace query params with optional names, repeat it for more parameters")
+def edit(
+    req_name: str,
+    new_name: str | None,
+    new_endpoint: str | None,
+    new_base_url: str | None,
+    new_method: str | None,
+    new_description: str | None,
+    raw_query_params: tuple[str, ...],
+    optional_query_params: tuple[str, ...],
+):
     """Edit an existing request."""
     req = RequestManager.get(req_name)
 
@@ -208,7 +302,7 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base
             sys.exit(1)
 
     if new_base_url is not None:
-        req.base_url = new_base_url.rstrip("/") if new_base_url.endswith("/") else new_base_url
+        req.base_url = new_base_url
 
     if new_method is not None:
         try:
@@ -219,6 +313,9 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base
 
     if new_description is not None:
         req.description = new_description
+
+    if raw_query_params or optional_query_params:
+        req.query_params = _parse_query_params(raw_query_params, optional_query_params)
 
     RequestManager.edit(req_name, req)
     Logger.ok(f"request \"{req.name}\" updated")
@@ -265,6 +362,8 @@ def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_
     except ValueError as error:
         Logger.error(str(error))
         sys.exit(1)
+
+    _resolve_query_params(req)
 
     # Without a body on the command line, a request that defines a body
     # asks the user for a value for every expected field.

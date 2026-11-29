@@ -8,6 +8,7 @@ from click.testing import CliRunner
 
 from rat.cli import cli
 from rat.core.method import Method
+from rat.core.query_param import QueryParam
 from rat.core.request_body import BodyFieldType
 from rat.sdk.request import RequestManager
 
@@ -124,6 +125,41 @@ class TestEditCommand:
         assert "must be a path" in result.output
         assert RequestManager.get("get-user").endpoint == "/users/{id}"
 
+    def test_replaces_query_params(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="search"))
+
+        result = runner.invoke(
+            cli,
+            ["edit", "search", "--query-param", "a=b", "--optional-query-param", "c"],
+        )
+
+        assert result.exit_code == 0, result.output
+        req = RequestManager.get("search")
+        assert [(param.name, param.value, param.required) for param in req.query_params] == [
+            ("a", "b", True),
+            ("c", None, False),
+        ]
+
+    def test_replaces_query_params_with_short_flags(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="search"))
+
+        result = runner.invoke(cli, ["edit", "search", "-Q", "a", "-O", "c"])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [
+            QueryParam(name="a", value=None, required=True),
+            QueryParam(name="c", value=None, required=False),
+        ]
+
+    def test_without_query_options_keeps_existing_query_params(self, rat_project, runner, make_request):
+        RequestManager.save(
+            make_request(name="search", query_params=[QueryParam(name="a", value="b", required=True)])
+        )
+
+        result = runner.invoke(cli, ["edit", "search", "-d", "Search things"])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [QueryParam(name="a", value="b", required=True)]
 
 class TestNewCommand:
     def test_creates_the_request_file(self, rat_project, runner):
@@ -223,6 +259,117 @@ class TestNewCommand:
         assert result.exit_code == 1
         assert "invalid body" in result.output
         assert not (rat_project / "requests" / "login.rat.yaml").exists()
+
+    def test_saves_required_query_params(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            [
+                "new",
+                "search",
+                "-u",
+                "https://api.example.com",
+                "-e",
+                "/search",
+                "-m",
+                "GET",
+                "--query-param",
+                "a=b",
+                "--query-param",
+                "c=d",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        req = RequestManager.get("search")
+        assert req.query_params == [
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="c", value="d", required=True),
+        ]
+
+    def test_saves_optional_query_params(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "--optional-query-param", "c"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [
+            QueryParam(name="c", value=None, required=False)
+        ]
+
+    def test_allows_empty_query_values(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "--query-param", "a="],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [
+            QueryParam(name="a", value="", required=True)
+        ]
+
+    def test_allows_duplicate_query_names(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            [
+                "new",
+                "search",
+                "-u",
+                "https://api.example.com",
+                "-m",
+                "GET",
+                "--query-param",
+                "tag=a",
+                "--query-param",
+                "tag=b",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert [param.name for param in RequestManager.get("search").query_params] == ["tag", "tag"]
+
+    def test_saves_required_query_params_without_values(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "--query-param", "just-a-name"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [
+            QueryParam(name="just-a-name", value=None, required=True)
+        ]
+
+    def test_short_query_param_flags(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "-Q", "a=b", "-O", "c"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("search").query_params == [
+            QueryParam(name="a", value="b", required=True),
+            QueryParam(name="c", value=None, required=False),
+        ]
+
+    def test_rejects_empty_query_param_name(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "--query-param", "=value"],
+        )
+
+        assert result.exit_code == 1
+        assert "name cannot be empty" in result.output
+        assert not (rat_project / "requests" / "search.rat.yaml").exists()
+
+    def test_rejects_invalid_optional_query_param(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "search", "-u", "https://api.example.com", "-m", "GET", "--optional-query-param", "a=b"],
+        )
+
+        assert result.exit_code == 1
+        assert "must be only a name" in result.output
+        assert not (rat_project / "requests" / "search.rat.yaml").exists()
 
     def test_list_body_saves_the_parsed_body_base(self, rat_project, runner):
         result = runner.invoke(cli, ["new", "create-users", "-u", "https://api.example.com", "-m", "POST", "-b", '["string", 1]'])
@@ -352,6 +499,23 @@ class TestShowCommand:
 
         assert result.exit_code == 0, result.output
         assert "POST http://localhost:8080/auth" in strip_ansi(result.output)
+
+    def test_shows_query_params(self, rat_project, runner, make_request):
+        RequestManager.save(
+            make_request(
+                name="search",
+                endpoint="/search",
+                query_params=[
+                    QueryParam(name="a", value="b", required=True),
+                    QueryParam(name="c", value="", required=True),
+                ],
+            )
+        )
+
+        result = runner.invoke(cli, ["show", "search"])
+
+        assert result.exit_code == 0, result.output
+        assert "GET https://api.example.com/search?a=b&c=" in strip_ansi(result.output)
 
     def test_missing_request_fails(self, rat_project, runner):
         result = runner.invoke(cli, ["show", "ghost"])
@@ -561,6 +725,129 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         assert fake_request[0]["endpoint"] == "https://api.example.com/users/7/posts"
         assert fake_request[0]["json"] == {"title": "hello"}
+
+    def test_sends_query_params(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[
+                QueryParam(name="a", value="b", required=True),
+                QueryParam(name="c", value="d", required=True),
+            ],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?a=b&c=d"
+
+    def test_empty_query_value_is_sent(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="a", value="", required=True)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?a="
+
+    def test_required_query_param_without_a_value_prompts_for_it(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="q", value=None, required=True)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="hello\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?q=hello"
+
+    def test_required_query_param_does_not_ask_whether_to_use_it(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="q", value=None, required=True)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="hello\n")
+
+        assert result.exit_code == 0, result.output
+        assert "do you wanna use" not in result.output
+
+    def test_required_query_param_accepts_an_empty_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="q", value=None, required=True)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?q="
+
+    def test_required_query_param_uses_a_stored_value_without_prompting(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="q", value="stored", required=True)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?q=stored"
+
+    def test_optional_query_param_is_omitted_when_declined(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="c", value=None, required=False)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="n\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search"
+
+    def test_optional_query_param_is_included_when_accepted(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="c", value=None, required=False)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="y\nvalue\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?c=value"
+
+    def test_optional_query_param_accepts_an_empty_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="c", value=None, required=False)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="y\n\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?c="
+
+    def test_optional_query_param_uses_a_stored_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="search",
+            endpoint="/search",
+            query_params=[QueryParam(name="c", value="d", required=False)],
+        ))
+
+        result = runner.invoke(cli, ["send", "search"], input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?c=d"
 
     def test_base_url_overrides_the_saved_base_url(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="login", base_url="http://localhost:8080", endpoint="/auth"))
