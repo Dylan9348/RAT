@@ -161,6 +161,23 @@ class TestEditCommand:
         assert result.exit_code == 0, result.output
         assert RequestManager.get("search").query_params == [QueryParam(name="a", value="b", required=True)]
 
+    def test_replaces_headers(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user", headers_required=["Authorization"]))
+
+        result = runner.invoke(cli, ["edit", "get-user", "-h", "Accept=application/json"])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("get-user").headers_required == ["Accept=application/json"]
+
+    def test_without_header_option_keeps_existing_headers(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user", headers_required=["Authorization"]))
+
+        result = runner.invoke(cli, ["edit", "get-user", "-d", "Get a user"])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("get-user").headers_required == ["Authorization"]
+
+
 class TestNewCommand:
     def test_creates_the_request_file(self, rat_project, runner):
         result = runner.invoke(cli, ["new", "get-user", "-u", "https://api.example.com", "-e", "/users/1", "-m", "GET"])
@@ -370,6 +387,48 @@ class TestNewCommand:
         assert result.exit_code == 1
         assert "must be only a name" in result.output
         assert not (rat_project / "requests" / "search.rat.yaml").exists()
+
+    def test_saves_headers(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            [
+                "new",
+                "get-user",
+                "-u",
+                "https://api.example.com",
+                "-m",
+                "GET",
+                "-h",
+                "Authorization=Bearer token",
+                "-h",
+                "Accept=application/json",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("get-user").headers_required == [
+            "Authorization=Bearer token",
+            "Accept=application/json",
+        ]
+
+    def test_saves_header_names_without_values(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-h", "Authorization"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("get-user").headers_required == ["Authorization"]
+
+    def test_rejects_empty_header_name(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-h", "=value"],
+        )
+
+        assert result.exit_code == 1
+        assert "name cannot be empty" in result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
 
     def test_list_body_saves_the_parsed_body_base(self, rat_project, runner):
         result = runner.invoke(cli, ["new", "create-users", "-u", "https://api.example.com", "-m", "POST", "-b", '["string", 1]'])
@@ -907,6 +966,44 @@ class TestSendCommand:
         assert result.exit_code == 1
         assert "must look like name=value" in result.output
         assert fake_request == []
+
+    def test_sends_saved_headers(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(
+            name="get-user",
+            headers_required=["Authorization=Bearer token", "Accept=application/json"],
+        ))
+
+        result = runner.invoke(cli, ["send", "get-user"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {
+            "Authorization": "Bearer token",
+            "Accept": "application/json",
+        }
+
+    def test_prompts_for_saved_headers_without_a_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user", headers_required=["Authorization"]))
+
+        result = runner.invoke(cli, ["send", "get-user"], input="Bearer token\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {"Authorization": "Bearer token"}
+
+    def test_saved_header_without_a_value_accepts_an_empty_value(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user", headers_required=["X-Trace"]))
+
+        result = runner.invoke(cli, ["send", "get-user"], input="\n")
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {"X-Trace": ""}
+
+    def test_command_line_headers_override_saved_headers(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user", headers_required=["Authorization=Bearer old"]))
+
+        result = runner.invoke(cli, ["send", "get-user", "-h", "Authorization=Bearer new"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["headers"] == {"Authorization": "Bearer new"}
 
     def test_missing_body_prompts_for_every_field(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(

@@ -35,7 +35,75 @@ def _parse_headers(raw_headers: tuple[str, ...]) -> dict[str, str]:
             sys.exit(1)
 
         name, value = raw_header.split("=", 1)
-        headers[name.strip()] = value.strip()
+        name = name.strip()
+
+        if not name:
+            Logger.error(f"invalid header \"{raw_header}\", the name cannot be empty")
+            sys.exit(1)
+
+        headers[name] = value.strip()
+
+    return headers
+
+
+def _parse_required_headers(raw_headers: tuple[str, ...]) -> list[str]:
+    """Turn the --header strings into the request's saved header list.
+
+    A header may be stored as `name=value` or as a bare `name`. A bare name
+    is a required header whose value is asked for when the request is sent.
+    """
+    headers: list[str] = []
+
+    for raw_header in raw_headers:
+        if "=" in raw_header:
+            name, value = raw_header.split("=", 1)
+            name = name.strip()
+
+            if not name:
+                Logger.error(f"invalid header \"{raw_header}\", the name cannot be empty")
+                sys.exit(1)
+
+            headers.append(f"{name}={value.strip()}")
+            continue
+
+        name = raw_header.strip()
+
+        if not name:
+            Logger.error("invalid header, the name cannot be empty")
+            sys.exit(1)
+
+        headers.append(name)
+
+    return headers
+
+
+def _merge_required_headers(req: Request, provided: dict[str, str]) -> dict[str, str]:
+    """Merge saved headers with the ones provided on the command line.
+
+    Command line headers win. Saved headers without a value are asked for,
+    just like missing path parameters and body fields.
+    """
+    headers = dict(provided)
+    # Header names are case-insensitive, so a command line header replaces a
+    # saved one even when the casing differs.
+    provided_names = {name.lower() for name in headers}
+
+    for raw_header in req.headers_required:
+        if "=" in raw_header:
+            name, value = raw_header.split("=", 1)
+            name = name.strip()
+            value = value.strip()
+        else:
+            name = raw_header.strip()
+            value = None
+
+        if not name or name.lower() in provided_names:
+            continue
+
+        if value is None:
+            value = click.prompt(name, default="", show_default=False)
+
+        headers[name] = value
 
     return headers
 
@@ -206,6 +274,7 @@ def _prompt_body(body_example: Any) -> Any:
 @click.option("-d", "--description", type=str, help="describe the request")
 @click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
 @click.option("-b", "--body", "str_body", type=str, help="example body as a JSON string of any type, it defines the expected fields")
+@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="header as name=value or name, repeat it for more headers")
 @click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="required query parameter as name or name=value, repeat it for more parameters")
 @click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="optional query parameter name, repeat it for more parameters")
 def new(
@@ -215,6 +284,7 @@ def new(
     description: str,
     method: Method,
     str_body: str | None,
+    raw_headers: tuple[str, ...],
     raw_query_params: tuple[str, ...],
     optional_query_params: tuple[str, ...],
 ):
@@ -225,6 +295,7 @@ def new(
     # An explicit JSON null is a valid body (parsed as ANY), so the guard
     # checks the CLI option instead of the parsed value.
     body_base = parse(body) if str_body is not None else {}
+    headers_required = _parse_required_headers(raw_headers)
     query_params = _parse_query_params(raw_query_params, optional_query_params)
 
     try:
@@ -235,6 +306,7 @@ def new(
             endpoint,
             description,
             body_base=body_base,
+            headers_required=headers_required,
             query_params=query_params,
         )
     except ValueError as error:
@@ -276,6 +348,7 @@ def rm(request: str, yes: bool):
 @click.option("-u", "--base-url", "new_base_url", type=str, help="new base URL")
 @click.option("-m", "--method", "new_method", type=str, help="new HTTP method")
 @click.option("-d", "--description", "new_description", type=str, help="new description")
+@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="replace headers with name=value or name, repeat it for more headers")
 @click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="replace query params with required names or name=value pairs, repeat it for more parameters")
 @click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="replace query params with optional names, repeat it for more parameters")
 def edit(
@@ -285,6 +358,7 @@ def edit(
     new_base_url: str | None,
     new_method: str | None,
     new_description: str | None,
+    raw_headers: tuple[str, ...],
     raw_query_params: tuple[str, ...],
     optional_query_params: tuple[str, ...],
 ):
@@ -313,6 +387,9 @@ def edit(
 
     if new_description is not None:
         req.description = new_description
+
+    if raw_headers:
+        req.headers_required = _parse_required_headers(raw_headers)
 
     if raw_query_params or optional_query_params:
         req.query_params = _parse_query_params(raw_query_params, optional_query_params)
@@ -364,6 +441,7 @@ def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_
         sys.exit(1)
 
     _resolve_query_params(req)
+    headers = _merge_required_headers(req, headers)
 
     # Without a body on the command line, a request that defines a body
     # asks the user for a value for every expected field.
