@@ -306,7 +306,19 @@ class TestFormatResponse:
 
         out = format_response(resp)
 
-        assert out == "200 OK\n\n{\"id\": 1}"
+        assert out == '200 OK\n\n{\n  "id": 1\n}'
+
+    def test_default_leaves_non_json_bodies_untouched(self):
+        resp = FakeResponse(status_code=200, reason="OK", text="plain text")
+
+        out = format_response(resp)
+
+        assert out == "200 OK\n\nplain text"
+
+    def test_body_only_pretty_prints_json(self):
+        resp = FakeResponse(status_code=200, text="{\"id\": 1}")
+
+        assert format_response(resp, body_only=True) == '{\n  "id": 1\n}'
 
     def test_code_only(self):
         resp = FakeResponse(status_code=404, reason="Not Found", text="")

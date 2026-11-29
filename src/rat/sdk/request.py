@@ -164,6 +164,16 @@ def format_request(req: Request) -> str:
     return "\n".join(lines)
 
 
+def _format_body(body: str) -> str:
+    """Pretty print the body when it is JSON, otherwise return it unchanged."""
+    try:
+        parsed_body = json.loads(body)
+    except json.JSONDecodeError:
+        return body
+
+    return json.dumps(parsed_body, indent=2, ensure_ascii=False)
+
+
 def format_response(resp: Response, code_only: bool = False, body_only: bool = False, as_json: bool = False) -> str:
     """Render a response for the terminal.
 
@@ -171,6 +181,8 @@ def format_response(resp: Response, code_only: bool = False, body_only: bool = F
     - body_only: only the response body
     - as_json: the status code and the body as a JSON object
     - default: the status line and the body
+
+    JSON bodies are pretty printed with an indent of 2.
     """
     body = resp.text
 
@@ -178,7 +190,7 @@ def format_response(resp: Response, code_only: bool = False, body_only: bool = F
         return str(resp.status_code)
 
     if body_only:
-        return body
+        return _format_body(body)
 
     if as_json:
         try:
@@ -186,6 +198,6 @@ def format_response(resp: Response, code_only: bool = False, body_only: bool = F
         except json.JSONDecodeError:
             parsed_body = body
 
-        return json.dumps({"code": resp.status_code, "body": parsed_body}, indent=2)
+        return json.dumps({"code": resp.status_code, "body": parsed_body}, indent=2, ensure_ascii=False)
 
-    return f"{resp.status_code} {resp.reason}\n\n{body}"
+    return f"{resp.status_code} {resp.reason}\n\n{_format_body(body)}"

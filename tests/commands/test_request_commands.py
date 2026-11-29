@@ -694,7 +694,7 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         output = strip_ansi(result.output)
         assert "201 Created" in output
-        assert "{\"id\": 1}" in output
+        assert '{\n  "id": 1\n}' in output
 
     def test_code_only_prints_the_status_code(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
@@ -710,7 +710,7 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-B"])
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == "{\"id\": 1}"
+        assert result.output.strip() == '{\n  "id": 1\n}'
 
     def test_json_prints_code_and_body(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
@@ -746,7 +746,7 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-j", "-B"])
 
         assert result.exit_code == 0, result.output
-        assert result.output.strip() == "{\"id\": 1}"
+        assert result.output.strip() == '{\n  "id": 1\n}'
 
     def test_quiet_prints_nothing(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
@@ -777,7 +777,7 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-c"])
 
         assert result.exit_code == 0, result.output
-        assert copied == ["201 Created\n\n{\"id\": 1}"]
+        assert copied == ['201 Created\n\n{\n  "id": 1\n}']
         assert "output copied to the clipboard" in strip_ansi(result.output)
 
     def test_copy_warns_when_no_clipboard_tool(self, rat_project, runner, make_request, fake_request, monkeypatch):
@@ -803,7 +803,7 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-c", "-q"])
 
         assert result.exit_code == 0, result.output
-        assert copied == ["201 Created\n\n{\"id\": 1}"]
+        assert copied == ['201 Created\n\n{\n  "id": 1\n}']
         assert result.output == ""
 
     def test_invalid_body_fails(self, rat_project, runner, make_request, fake_request):
