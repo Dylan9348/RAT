@@ -4,7 +4,7 @@ import pytest
 
 from rat.core.method import Method
 from rat.core.request_body import BodyFieldType
-from rat.core.requests import RequestStorage, is_valid_name
+from rat.core.requests import Request, RequestStorage, is_valid_name
 
 
 class TestRequest:
@@ -41,11 +41,68 @@ class TestRequest:
         assert req.endpoint.startswith("/")
         assert req.url == expected
 
-    def test_complete_endpoint_without_base_url_is_left_untouched(self, make_request):
-        req = make_request(name="get-user", endpoint="https://api.example.com/users/1")
 
-        assert req.base_url == ""
-        assert req.url == "https://api.example.com/users/1"
+class TestRequestEndpointValidation:
+    def test_adds_a_leading_slash(self, make_request):
+        req = make_request(name="get-user", endpoint="users/1")
+
+        assert req.endpoint == "/users/1"
+
+    def test_repeated_slashes_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="consecutive slashes"):
+            make_request(name="get-user", endpoint="users//{id}")
+
+    def test_repeated_slashes_are_rejected_when_the_endpoint_changes(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        with pytest.raises(ValueError, match="consecutive slashes"):
+            req.endpoint = "/users//{id}"
+
+    def test_query_parameters_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="query parameters"):
+            make_request(name="get-user", endpoint="/users/{id}?expand=posts")
+
+    def test_query_parameters_are_rejected_when_the_endpoint_changes(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        with pytest.raises(ValueError, match="query parameters"):
+            req.endpoint = "/users/{id}?expand=posts"
+
+    def test_query_parameters_are_rejected_before_complete_urls(self, make_request):
+        # The query value holds a complete URL, but the endpoint is still
+        # invalid because query parameters are not part of it.
+        with pytest.raises(ValueError, match="query parameters"):
+            make_request(name="get-user", endpoint="?redirect=http://app.example.com")
+
+    def test_query_parameters_in_a_complete_url_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="query parameters"):
+            make_request(name="get-user", endpoint="https://api.example.com/users/{id}?expand=posts")
+
+    def test_fragments_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="fragments"):
+            make_request(name="get-user", endpoint="/users/{id}#details")
+
+    def test_complete_urls_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="must be a path"):
+            make_request(name="get-user", endpoint="https://api.example.com/users/{id}")
+
+    def test_complete_urls_are_rejected_when_the_endpoint_changes(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        with pytest.raises(ValueError, match="must be a path"):
+            req.endpoint = "https://api.example.com/users/{id}"
+
+    def test_other_schemes_are_rejected(self, make_request):
+        with pytest.raises(ValueError, match="must be a path"):
+            make_request(name="get-user", endpoint="ftp://api.example.com/users")
+
+    def test_a_failed_assignment_keeps_the_previous_endpoint(self, make_request):
+        req = make_request(name="get-user", endpoint="/users/{id}")
+
+        with pytest.raises(ValueError):
+            req.endpoint = "https://api.example.com/users/{id}"
+
+        assert req.endpoint == "/users/{id}"
 
 
 class TestRequestStorage:

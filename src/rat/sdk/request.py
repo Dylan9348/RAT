@@ -28,7 +28,11 @@ class RequestManager:
 
     @staticmethod
     def get(req_name: str) -> Request:
-        req = RequestStorage.load(req_name)
+        try:
+            req = RequestStorage.load(req_name)
+        except ValueError as error:
+            Logger.error(f'request "{req_name}": {error}')
+            sys.exit(1)
 
         if req is None:
             Logger.error(f"request \"{req_name}\" doesn't exist")
@@ -98,13 +102,7 @@ class RequestManager:
         given, while `url` overrides the complete target URL.
         """
         if base_url is not None:
-            normalized_base_url = base_url.rstrip("/")
-
-            # Legacy requests already keep the complete URL in `endpoint`.
-            if req.endpoint.startswith(("http://", "https://")):
-                target = normalized_base_url
-            else:
-                target = f"{normalized_base_url}{req.endpoint}"
+            target = f"{base_url.rstrip('/')}{req.endpoint}"
         elif url is not None:
             target = url
         else:

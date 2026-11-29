@@ -37,7 +37,7 @@ class TestRequestManager:
 
     def test_save_existing_without_replace_exits(self, rat_project: Path, make_request):
         RequestManager.save(make_request(name="get-user"))
-        duplicate = make_request(name="get-user", endpoint="https://other.example.com")
+        duplicate = make_request(name="get-user", base_url="https://other.example.com", endpoint="/")
 
         with pytest.raises(SystemExit) as exc_info:
             RequestManager.save(duplicate)
@@ -45,7 +45,7 @@ class TestRequestManager:
         assert exc_info.value.code == 1
         # The original file is untouched.
         original = RequestManager.get("get-user")
-        assert original.endpoint == "https://api.example.com/users/1"
+        assert original.endpoint == "/users/1"
 
     def test_save_with_replace_overwrites(self, rat_project: Path, make_request):
         RequestManager.save(make_request(name="get-user"))
@@ -134,7 +134,7 @@ class TestRequestManagerEdit:
 class TestSaveNameValidation:
     @pytest.mark.parametrize("name", ["", "sub/evil", "../escape", ".hidden"])
     def test_save_invalid_name_exits_without_writing(self, rat_project: Path, make_request, name):
-        req = make_request(name=name, endpoint="https://api.example.com")
+        req = make_request(name=name)
 
         with pytest.raises(SystemExit) as exc_info:
             RequestManager.save(req)
@@ -158,7 +158,7 @@ def fake_request(monkeypatch) -> list[dict]:
 
 class TestRequestManagerSend:
     def test_send_passes_method_endpoint_body_and_headers(self, make_request, fake_request):
-        req = make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users")
+        req = make_request(name="create-user", method=Method.POST, endpoint="/users")
 
         resp = RequestManager.send(req, body={"name": "naly"}, headers={"Accept": "application/json"})
 
@@ -195,7 +195,7 @@ class TestRequestManagerSend:
         assert fake_request[0]["endpoint"] == "http://localhost:9090/users"
 
     def test_send_url_overrides_the_endpoint(self, make_request, fake_request):
-        req = make_request(name="get-post", endpoint="https://api.example.com/posts/1")
+        req = make_request(name="get-post", endpoint="/posts/1")
 
         RequestManager.send(req, url="https://api.example.com/posts/2")
 
@@ -218,8 +218,8 @@ class TestFormatRequest:
     def test_full_request(self):
         req = Request(
             name="create-user",
-            base_url="",
-            endpoint="https://api.example.com/users",
+            base_url="https://api.example.com",
+            endpoint="/users",
             method=Method.POST,
             description="Creates a user",
             body_base={"name": "string", "age": BodyFieldType.INT},
@@ -249,11 +249,11 @@ class TestFormatRequest:
         assert "GET http://localhost:8080/auth" in out
 
     def test_minimal_request(self):
-        req = Request(name="get-user", base_url="", endpoint="https://api.example.com", method=Method.GET)
+        req = Request(name="get-user", base_url="https://api.example.com", endpoint="/", method=Method.GET)
 
         out = strip_ansi(format_request(req))
 
-        assert "GET https://api.example.com" in out
+        assert "GET https://api.example.com/" in out
         assert "BODY" not in out
         assert "HEADERS" not in out
         assert "AUTHORIZATION" not in out
@@ -261,8 +261,8 @@ class TestFormatRequest:
     def test_nested_body_values(self):
         req = Request(
             name="create-user",
-            base_url="",
-            endpoint="https://api.example.com",
+            base_url="https://api.example.com",
+            endpoint="/",
             method=Method.POST,
             body_base={"user": {"name": "string"}, "tags": [BodyFieldType.INT]},
         )
@@ -275,8 +275,8 @@ class TestFormatRequest:
     def test_authorization_without_value(self):
         req = Request(
             name="get-user",
-            base_url="",
-            endpoint="https://api.example.com",
+            base_url="https://api.example.com",
+            endpoint="/",
             method=Method.GET,
             authorization_type="Bearer",
         )

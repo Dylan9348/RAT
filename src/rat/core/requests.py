@@ -18,9 +18,27 @@ def is_valid_name(name: str) -> bool:
     return _NAME_RE.fullmatch(name) is not None
 
 
-def _is_complete_url(value: str) -> bool:
-    """Whether `value` already is a complete HTTP URL."""
-    return value.startswith(("http://", "https://"))
+def _validate_endpoint(endpoint: str) -> str:
+    """Reject unsupported endpoint syntax and make the path start with `/`."""
+    if "?" in endpoint:
+        raise ValueError(f'query parameters are not supported in endpoint "{endpoint}"')
+
+    if "#" in endpoint:
+        raise ValueError(f'fragments are not supported in endpoint "{endpoint}"')
+
+    # An endpoint is a path appended to the base URL, so it never holds a host.
+    # Checked after `?` so a query value such as `?next=http://...` reports the
+    # query parameter error instead of the complete URL one.
+    if "://" in endpoint:
+        raise ValueError(f'endpoint "{endpoint}" must be a path, put the scheme and host in the base URL')
+
+    if "//" in endpoint:
+        raise ValueError(f'endpoint "{endpoint}" contains consecutive slashes')
+
+    if not endpoint.startswith("/"):
+        endpoint = f"/{endpoint}"
+
+    return endpoint
 
 
 def _body_to_plain(body):
@@ -50,14 +68,16 @@ class Request:
     authorization_value: str | None = None
 
     def __post_init__(self):
-        """Normalize the base URL and endpoint as soon as a request is built."""
+        """Normalize the base URL."""
         if self.base_url.endswith("/"):
             self.base_url = self.base_url.rstrip("/")
 
-        # Requests saved before base URLs were split from endpoints still
-        # hold a complete URL in `endpoint`; leave those untouched.
-        if not _is_complete_url(self.endpoint) and not self.endpoint.startswith("/"):
-            self.endpoint = f"/{self.endpoint}"
+    def __setattr__(self, name: str, value):
+        """Validate the endpoint whenever it changes."""
+        if name == "endpoint":
+            value = _validate_endpoint(value)
+
+        object.__setattr__(self, name, value)
 
     @property
     def route(self) -> Path:

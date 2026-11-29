@@ -121,7 +121,12 @@ def new(name: str, endpoint: str, base_url: str, description: str, method: Metho
     # checks the CLI option instead of the parsed value.
     body_base = parse(body) if str_body is not None else {}
 
-    req = Request(name, method, base_url, endpoint, description, body_base=body_base)
+    try:
+        req = Request(name, method, base_url, endpoint, description, body_base=body_base)
+    except ValueError as error:
+        Logger.error(str(error))
+        sys.exit(1)
+
     RequestManager.save(req)
 
 
@@ -165,9 +170,11 @@ def edit(req_name: str, new_name: str | None, new_endpoint: str | None, new_base
         req.name = new_name
 
     if new_endpoint is not None:
-        req.endpoint = new_endpoint
-        if not req.endpoint.startswith(("/", "http://", "https://")):
-            req.endpoint = f"/{req.endpoint}"
+        try:
+            req.endpoint = new_endpoint
+        except ValueError as error:
+            Logger.error(str(error))
+            sys.exit(1)
 
     if new_base_url is not None:
         req.base_url = new_base_url.rstrip("/") if new_base_url.endswith("/") else new_base_url

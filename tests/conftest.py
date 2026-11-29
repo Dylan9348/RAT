@@ -57,8 +57,8 @@ def make_request() -> Callable[..., Request]:
 
     def _factory(
         name: str | None = None,
-        base_url: str = "",
-        endpoint: str = "https://api.example.com/users/1",
+        base_url: str = "https://api.example.com",
+        endpoint: str = "/users/1",
         method: Method = Method.GET,
         **overrides,
     ) -> Request:

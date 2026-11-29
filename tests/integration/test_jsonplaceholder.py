@@ -36,7 +36,7 @@ def runner() -> CliRunner:
 
 class TestSendRealRequests:
     def test_send_get_request(self, rat_project, runner, make_request):
-        RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
+        RequestManager.save(make_request(name="get-post", base_url=JSONPLACEHOLDER, endpoint="/posts/1"))
 
         result = runner.invoke(cli, ["send", "get-post", "-j"])
 
@@ -46,7 +46,7 @@ class TestSendRealRequests:
         assert parsed["body"]["id"] == 1
 
     def test_send_post_request_with_body(self, rat_project, runner, make_request):
-        RequestManager.save(make_request(name="create-post", method=Method.POST, endpoint=f"{JSONPLACEHOLDER}/posts"))
+        RequestManager.save(make_request(name="create-post", method=Method.POST, base_url=JSONPLACEHOLDER, endpoint="/posts"))
 
         result = runner.invoke(
             cli,
@@ -58,17 +58,17 @@ class TestSendRealRequests:
         assert parsed["code"] == 201
         assert parsed["body"]["id"] == 101
 
-    def test_url_option_overrides_the_saved_endpoint(self, rat_project, runner, make_request):
-        RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
+    def test_base_url_option_overrides_the_saved_base_url(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-post", base_url="https://example.invalid", endpoint="/posts/2"))
 
-        result = runner.invoke(cli, ["send", "get-post", "-u", f"{JSONPLACEHOLDER}/posts/2", "-B"])
+        result = runner.invoke(cli, ["send", "get-post", "-u", JSONPLACEHOLDER, "-B"])
 
         assert result.exit_code == 0, result.output
         body = json.loads(result.output)
         assert body["id"] == 2
 
     def test_code_only_prints_the_status_code(self, rat_project, runner, make_request):
-        RequestManager.save(make_request(name="get-post", endpoint=f"{JSONPLACEHOLDER}/posts/1"))
+        RequestManager.save(make_request(name="get-post", base_url=JSONPLACEHOLDER, endpoint="/posts/1"))
 
         result = runner.invoke(cli, ["send", "get-post", "-C"])
 

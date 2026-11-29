@@ -49,10 +49,10 @@ class TestEditCommand:
     def test_edits_endpoint(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-user"))
 
-        result = runner.invoke(cli, ["edit", "get-user", "-e", "https://api.example.com/users/2"])
+        result = runner.invoke(cli, ["edit", "get-user", "-e", "/users/2"])
 
         assert result.exit_code == 0, result.output
-        assert RequestManager.get("get-user").endpoint == "https://api.example.com/users/2"
+        assert RequestManager.get("get-user").endpoint == "/users/2"
 
     def test_edits_method_and_description(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-user"))
@@ -97,6 +97,33 @@ class TestEditCommand:
         assert RequestManager.get("first").name == "first"
         assert RequestManager.get("second").name == "second"
 
+    def test_rejects_repeated_slashes(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user", endpoint="/users/{id}"))
+
+        result = runner.invoke(cli, ["edit", "get-user", "-e", "/users//{id}"])
+
+        assert result.exit_code == 1
+        assert "consecutive slashes" in result.output
+        assert RequestManager.get("get-user").endpoint == "/users/{id}"
+
+    def test_rejects_query_parameters(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user", endpoint="/users/{id}"))
+
+        result = runner.invoke(cli, ["edit", "get-user", "-e", "/users/{id}?expand=posts"])
+
+        assert result.exit_code == 1
+        assert "query parameters" in result.output
+        assert RequestManager.get("get-user").endpoint == "/users/{id}"
+
+    def test_rejects_complete_urls(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user", endpoint="/users/{id}"))
+
+        result = runner.invoke(cli, ["edit", "get-user", "-e", "https://api.example.com/users/{id}"])
+
+        assert result.exit_code == 1
+        assert "must be a path" in result.output
+        assert RequestManager.get("get-user").endpoint == "/users/{id}"
+
 
 class TestNewCommand:
     def test_creates_the_request_file(self, rat_project, runner):
@@ -118,6 +145,36 @@ class TestNewCommand:
         assert result.exit_code == 1
         assert "invalid request name" in result.output
         assert not (rat_project / "requests" / "sub").exists()
+
+    def test_rejects_repeated_slashes(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "get-user", "-u", "https://api.example.com", "-e", "/users//{id}", "-m", "GET"],
+        )
+
+        assert result.exit_code == 1
+        assert "consecutive slashes" in result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
+
+    def test_rejects_query_parameters(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "get-user", "-u", "https://api.example.com", "-e", "/users/{id}?expand=posts", "-m", "GET"],
+        )
+
+        assert result.exit_code == 1
+        assert "query parameters" in result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
+
+    def test_rejects_complete_urls(self, rat_project, runner):
+        result = runner.invoke(
+            cli,
+            ["new", "get-user", "-u", "https://api.example.com", "-e", "https://api.example.com/users/{id}", "-m", "GET"],
+        )
+
+        assert result.exit_code == 1
+        assert "must be a path" in result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
 
     def test_saves_the_type_of_every_body_field(self, rat_project, runner):
         result = runner.invoke(
@@ -255,7 +312,7 @@ class TestShowCommand:
             make_request(
                 name="create-user",
                 method=Method.POST,
-                endpoint="https://api.example.com/users",
+                endpoint="/users",
                 description="Creates a user",
                 body_base={"name": "string", "age": "int"},
             )
@@ -302,6 +359,28 @@ class TestShowCommand:
         assert result.exit_code == 1
         assert "doesn't exist" in result.output
 
+    def test_invalid_saved_endpoint_fails_cleanly(self, rat_project, runner):
+        (rat_project / "requests" / "bad.rat.yaml").write_text(
+            "name: bad\nmethod: GET\nbase_url: ''\nendpoint: /users//{id}\n"
+        )
+
+        result = runner.invoke(cli, ["show", "bad"])
+
+        assert result.exit_code == 1
+        assert "request \"bad\"" in result.output
+        assert "consecutive slashes" in result.output
+
+    def test_saved_complete_url_fails_cleanly(self, rat_project, runner):
+        (rat_project / "requests" / "legacy.rat.yaml").write_text(
+            "name: legacy\nmethod: GET\nbase_url: ''\nendpoint: https://api.example.com/users\n"
+        )
+
+        result = runner.invoke(cli, ["show", "legacy"])
+
+        assert result.exit_code == 1
+        assert "request \"legacy\"" in result.output
+        assert "must be a path" in result.output
+
 
 class TestShowIsRegisteredInHelp:
     def test_help_lists_new_commands(self, runner):
@@ -330,7 +409,7 @@ class TestSendCommand:
         assert fake_request[0]["endpoint"] == "http://localhost:9090/auth"
 
     def test_sends_body_and_headers(self, rat_project, runner, make_request, fake_request):
-        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users"))
+        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="/users"))
 
         result = runner.invoke(cli, ["send", "create-user", "-b", "{\"user\": \"dylan67\"}", "-h", "authorization=bearer rat-token"])
 
@@ -345,7 +424,7 @@ class TestSendCommand:
         ]
 
     def test_sends_multiple_headers(self, rat_project, runner, make_request, fake_request):
-        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="https://api.example.com/users"))
+        RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="/users"))
 
         result = runner.invoke(cli, ["send", "create-user", "-h", "authorization=bearer rat-token", "-h", "accept=application/json"])
 
@@ -437,13 +516,13 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         assert fake_request[0]["json"] is None
 
-    def test_url_overrides_the_saved_endpoint(self, rat_project, runner, make_request, fake_request):
-        RequestManager.save(make_request(name="get-post", endpoint="https://api.example.com/posts/1"))
+    def test_base_url_option_keeps_the_endpoint_path(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-post", endpoint="/posts/1"))
 
-        result = runner.invoke(cli, ["send", "get-post", "-u", "https://api.example.com/posts/2"])
+        result = runner.invoke(cli, ["send", "get-post", "-u", "https://api.example.com/v2"])
 
         assert result.exit_code == 0, result.output
-        assert fake_request[0]["endpoint"] == "https://api.example.com/posts/2"
+        assert fake_request[0]["endpoint"] == "https://api.example.com/v2/posts/1"
 
     def test_default_output_shows_status_and_body(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
