@@ -1,7 +1,18 @@
 [project]
 name = "rat-api-tester"
 version = "0.1.0"
+description = "A command-line tool for testing HTTP APIs."
+readme = "README.md"
 requires-python = ">=3.11"
+license = "WTFPL"
+license-files = ["LICENSE"]
+authors = [
+    { name = "naly" },
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "click",
     "requests",
@@ -29,8 +40,13 @@ markers = [
 [project.scripts]
 rat = "rat.cli:cli"
 
+[project.urls]
+Homepage = "https://github.com/Dylan9348/RAT"
+Repository = "https://github.com/Dylan9348/RAT"
+Issues = "https://github.com/Dylan9348/RAT/issues"
+
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
