@@ -31,15 +31,21 @@ class FakeResponse:
         self.status_code = status_code
         self.reason = reason
         self.text = text
+        self.headers = {"Content-Type": "application/json"}
 
 
 @pytest.fixture
 def fake_request(monkeypatch) -> list[dict]:
     """Replace the real HTTP call, record every call and answer a fake 201."""
-    calls = []
+    class RequestCalls(list):
+        timeouts: list[float | None]
 
-    def _fake_request(method, endpoint, json=None, headers=None):
+    calls = RequestCalls()
+    calls.timeouts = []
+
+    def _fake_request(method, endpoint, json=None, headers=None, timeout=None):
         calls.append({"method": method, "endpoint": endpoint, "json": json, "headers": headers})
+        calls.timeouts.append(timeout)
         return FakeResponse(status_code=201, reason="Created", text="{\"id\": 1}")
 
     monkeypatch.setattr("rat.sdk.request.requests.request", _fake_request)
@@ -164,10 +170,18 @@ class TestEditCommand:
     def test_replaces_headers(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-user", headers_required=["Authorization"]))
 
-        result = runner.invoke(cli, ["edit", "get-user", "-h", "Accept=application/json"])
+        result = runner.invoke(cli, ["edit", "get-user", "-H", "Accept=application/json"])
 
         assert result.exit_code == 0, result.output
         assert RequestManager.get("get-user").headers_required == ["Accept=application/json"]
+
+    def test_edits_body_example(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="create-user", body_base={"name": "STRING"}))
+
+        result = runner.invoke(cli, ["edit", "create-user", "--body", '{"name": "naly", "age": 25}'])
+
+        assert result.exit_code == 0, result.output
+        assert RequestManager.get("create-user").body_base == {"name": "STRING", "age": "INT"}
 
     def test_without_header_option_keeps_existing_headers(self, rat_project, runner, make_request):
         RequestManager.save(make_request(name="get-user", headers_required=["Authorization"]))
@@ -178,7 +192,40 @@ class TestEditCommand:
         assert RequestManager.get("get-user").headers_required == ["Authorization"]
 
 
+class TestRemoveCommand:
+    def test_rm_prompts_before_deleting(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["rm", "get-user"], input="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
+
+    def test_rm_declines_deletion(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["rm", "get-user"], input="n\n")
+
+        assert result.exit_code == 0, result.output
+        assert (rat_project / "requests" / "get-user.rat.yaml").exists()
+
+    def test_rm_force_skips_confirmation(self, rat_project, runner, make_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["rm", "get-user", "--force"])
+
+        assert result.exit_code == 0, result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
+
+
 class TestNewCommand:
+    def test_rejects_invalid_method(self, rat_project, runner):
+        result = runner.invoke(cli, ["new", "get-user", "-u", "https://api.example.com", "-m", "FOO"])
+
+        assert result.exit_code == 1
+        assert "FOO" in result.output
+        assert not (rat_project / "requests" / "get-user.rat.yaml").exists()
+
     def test_creates_the_request_file(self, rat_project, runner):
         result = runner.invoke(cli, ["new", "get-user", "-u", "https://api.example.com", "-e", "/users/1", "-m", "GET"])
 
@@ -398,9 +445,9 @@ class TestNewCommand:
                 "https://api.example.com",
                 "-m",
                 "GET",
-                "-h",
+                "-H",
                 "Authorization=Bearer token",
-                "-h",
+                "-H",
                 "Accept=application/json",
             ],
         )
@@ -414,7 +461,7 @@ class TestNewCommand:
     def test_saves_header_names_without_values(self, rat_project, runner):
         result = runner.invoke(
             cli,
-            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-h", "Authorization"],
+            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-H", "Authorization"],
         )
 
         assert result.exit_code == 0, result.output
@@ -423,7 +470,7 @@ class TestNewCommand:
     def test_rejects_empty_header_name(self, rat_project, runner):
         result = runner.invoke(
             cli,
-            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-h", "=value"],
+            ["new", "get-user", "-u", "https://api.example.com", "-m", "GET", "-H", "=value"],
         )
 
         assert result.exit_code == 1
@@ -613,8 +660,22 @@ class TestShowIsRegisteredInHelp:
         assert "edit" in result.output
         assert "show" in result.output
 
+    def test_short_h_is_a_help_alias(self, runner):
+        result = runner.invoke(cli, ["send", "-h"])
+
+        assert result.exit_code == 0
+        assert "--header" in result.output
+
 
 class TestSendCommand:
+    def test_sends_timeout_of_twenty_seconds(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "get-user"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request.timeouts == [20]
+
     def test_sends_to_the_complete_url(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="login", method=Method.POST, base_url="http://localhost:8080/", endpoint="auth"))
 
@@ -800,6 +861,14 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         assert fake_request[0]["endpoint"] == "https://api.example.com/search?a=b&c=d"
 
+    def test_passes_query_param_on_send(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="search", endpoint="/search"))
+
+        result = runner.invoke(cli, ["send", "search", "-Q", "q=rat"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/search?q=rat"
+
     def test_empty_query_value_is_sent(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(
             name="search",
@@ -919,7 +988,7 @@ class TestSendCommand:
     def test_sends_body_and_headers(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="/users"))
 
-        result = runner.invoke(cli, ["send", "create-user", "-b", "{\"user\": \"dylan67\"}", "-h", "authorization=bearer rat-token"])
+        result = runner.invoke(cli, ["send", "create-user", "-b", "{\"user\": \"dylan67\"}", "-H", "authorization=bearer rat-token"])
 
         assert result.exit_code == 0, result.output
         assert fake_request == [
@@ -934,7 +1003,7 @@ class TestSendCommand:
     def test_sends_multiple_headers(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user", method=Method.POST, endpoint="/users"))
 
-        result = runner.invoke(cli, ["send", "create-user", "-h", "authorization=bearer rat-token", "-h", "accept=application/json"])
+        result = runner.invoke(cli, ["send", "create-user", "-H", "authorization=bearer rat-token", "-H", "accept=application/json"])
 
         assert result.exit_code == 0, result.output
         assert fake_request[0]["headers"] == {
@@ -945,7 +1014,7 @@ class TestSendCommand:
     def test_trims_spaces_around_header_name_and_value(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="get-user"))
 
-        result = runner.invoke(cli, ["send", "get-user", "-h", "  Accept = application/vnd.api+json  "])
+        result = runner.invoke(cli, ["send", "get-user", "-H", "  Accept = application/vnd.api+json  "])
 
         assert result.exit_code == 0, result.output
         assert fake_request[0]["headers"] == {"Accept": "application/vnd.api+json"}
@@ -953,7 +1022,7 @@ class TestSendCommand:
     def test_header_value_may_contain_equals(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="get-user"))
 
-        result = runner.invoke(cli, ["send", "get-user", "-h", "authorization=bearer token=1.0"])
+        result = runner.invoke(cli, ["send", "get-user", "-H", "authorization=bearer token=1.0"])
 
         assert result.exit_code == 0, result.output
         assert fake_request[0]["headers"] == {"authorization": "bearer token=1.0"}
@@ -961,7 +1030,7 @@ class TestSendCommand:
     def test_invalid_header_fails_without_sending(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="get-user"))
 
-        result = runner.invoke(cli, ["send", "get-user", "-h", "badheader"])
+        result = runner.invoke(cli, ["send", "get-user", "-H", "badheader"])
 
         assert result.exit_code == 1
         assert "must look like name=value" in result.output
@@ -1000,7 +1069,7 @@ class TestSendCommand:
     def test_command_line_headers_override_saved_headers(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="get-user", headers_required=["Authorization=Bearer old"]))
 
-        result = runner.invoke(cli, ["send", "get-user", "-h", "Authorization=Bearer new"])
+        result = runner.invoke(cli, ["send", "get-user", "-H", "Authorization=Bearer new"])
 
         assert result.exit_code == 0, result.output
         assert fake_request[0]["headers"] == {"Authorization": "Bearer new"}
@@ -1054,6 +1123,15 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         assert fake_request[0]["json"] == {"name": "naly"}
 
+    def test_body_option_rejects_body_that_does_not_match_example(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="create-user", body_base={"name": "STRING"}))
+
+        result = runner.invoke(cli, ["send", "create-user", "-b", '{"name": 3}'])
+
+        assert result.exit_code == 1
+        assert "doesn't match" in result.output
+        assert fake_request == []
+
     def test_missing_body_without_body_base_doesnt_prompt(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="get-user"))
 
@@ -1078,6 +1156,9 @@ class TestSendCommand:
         assert result.exit_code == 0, result.output
         output = strip_ansi(result.output)
         assert "201 Created" in output
+        assert "Content-Type: application/json" in output
+        assert "HEADERS" in output
+        assert "s)" in output
         assert '{\n  "id": 1\n}' in output
 
     def test_code_only_prints_the_status_code(self, rat_project, runner, make_request, fake_request):
@@ -1102,10 +1183,14 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-j"])
 
         assert result.exit_code == 0, result.output
-        assert json.loads(result.output) == {"code": 201, "body": {"id": 1}}
+        payload = json.loads(result.output)
+        assert payload["code"] == 201
+        assert payload["body"] == {"id": 1}
+        assert payload["headers"] == {"Content-Type": "application/json"}
+        assert isinstance(payload["time"], float)
 
     def test_json_with_a_body_that_is_not_json(self, rat_project, runner, make_request, monkeypatch):
-        def _fake_plain_request(method, endpoint, json=None, headers=None):
+        def _fake_plain_request(method, endpoint, json=None, headers=None, timeout=None):
             return FakeResponse(status_code=200, reason="OK", text="plain text")
 
         monkeypatch.setattr("rat.sdk.request.requests.request", _fake_plain_request)
@@ -1114,7 +1199,11 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "get-user", "-j"])
 
         assert result.exit_code == 0, result.output
-        assert json.loads(result.output) == {"code": 200, "body": "plain text"}
+        payload = json.loads(result.output)
+        assert payload["code"] == 200
+        assert payload["body"] == "plain text"
+        assert payload["headers"] == {"Content-Type": "application/json"}
+        assert isinstance(payload["time"], float)
 
     def test_json_with_code_only_prints_the_status_code(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
@@ -1161,7 +1250,9 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-c"])
 
         assert result.exit_code == 0, result.output
-        assert copied == ['201 Created\n\n{\n  "id": 1\n}']
+        assert "201 Created (" in copied[0]
+        assert "Content-Type: application/json" in copied[0]
+        assert '{\n  "id": 1\n}' in copied[0]
         assert "output copied to the clipboard" in strip_ansi(result.output)
 
     def test_copy_warns_when_no_clipboard_tool(self, rat_project, runner, make_request, fake_request, monkeypatch):
@@ -1187,7 +1278,8 @@ class TestSendCommand:
         result = runner.invoke(cli, ["send", "create-user", "-c", "-q"])
 
         assert result.exit_code == 0, result.output
-        assert copied == ['201 Created\n\n{\n  "id": 1\n}']
+        assert "201 Created (" in copied[0]
+        assert "Content-Type: application/json" in copied[0]
         assert result.output == ""
 
     def test_invalid_body_fails(self, rat_project, runner, make_request, fake_request):
@@ -1201,7 +1293,7 @@ class TestSendCommand:
     def test_invalid_header_fails(self, rat_project, runner, make_request, fake_request):
         RequestManager.save(make_request(name="create-user"))
 
-        result = runner.invoke(cli, ["send", "create-user", "-h", "just-a-name"])
+        result = runner.invoke(cli, ["send", "create-user", "-H", "just-a-name"])
 
         assert result.exit_code == 1
         assert "name=value" in result.output

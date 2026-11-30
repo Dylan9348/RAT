@@ -1,11 +1,19 @@
 import click
+from importlib.metadata import PackageNotFoundError, version
 
 from .commands import request
 from .commands.init import init
 
+_CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
-@click.group
-@click.version_option(version="0.1.0")
+try:
+    _version = version("rat-api-tester")
+except PackageNotFoundError:
+    _version = "0+unknown"
+
+
+@click.group(context_settings=_CONTEXT_SETTINGS)
+@click.version_option(version=_version)
 def cli():
     """
     RAT: Request API Testing

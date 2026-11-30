@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 from typing import Any
 
 import click
@@ -11,6 +12,8 @@ from ..core.requests import Request
 from ..helpers.clipboard import copy_to_clipboard
 from ..helpers.formatting import Logger
 from ..sdk.request import RequestManager, format_request, format_response
+
+_CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
 
 def _parse_body(str_body: str | None) -> Any:
@@ -267,14 +270,14 @@ def _prompt_body(body_example: Any) -> Any:
     return body
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 @click.argument("name", type=str, required=True, metavar="<REQUEST-NAME>")
 @click.option("-e", "--endpoint", type=str, default="/", show_default=True, help="endpoint to call, it is appended to the base URL")
 @click.option("-u", "--base-url", "base_url", type=str, required=True, help="base URL of the API")
 @click.option("-d", "--description", type=str, help="describe the request")
 @click.option("-m", "--method", type=str, required=True, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
 @click.option("-b", "--body", "str_body", type=str, help="example body as a JSON string of any type, it defines the expected fields")
-@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="header as name=value or name, repeat it for more headers")
+@click.option("-H", "--header", "raw_headers", type=str, multiple=True, help="header as name=value or name, repeat it for more headers")
 @click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="required query parameter as name or name=value, repeat it for more parameters")
 @click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="optional query parameter name, repeat it for more parameters")
 def new(
@@ -299,6 +302,7 @@ def new(
     query_params = _parse_query_params(raw_query_params, optional_query_params)
 
     try:
+        method = Method(method.upper())
         req = Request(
             name,
             method,
@@ -316,10 +320,10 @@ def new(
     RequestManager.save(req)
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 @click.argument("request", type=str, required=True, metavar="<REQUEST>")
-@click.option("-y", "--yes", is_flag=True)
-def rm(request: str, yes: bool):
+@click.option("-f", "--force", is_flag=True, help="remove without asking for confirmation")
+def rm(request: str, force: bool):
     """Remove a Request"""
 
     exists = RequestManager.exists(request)
@@ -328,27 +332,23 @@ def rm(request: str, yes: bool):
         Logger.error("the request doesn't exists")
         sys.exit(1)
 
-    while not yes:
-        sure = input("are you sure you wanna remove the request? [y/n] ").lower()
-
-        if sure == "y":
-            break
-        else:
-            sys.exit(0)
+    if not force and not click.confirm(f'remove request "{request}"?', default=False):
+        return
 
     RequestManager.remove(request)
 
     Logger.ok("removed")
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 @click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-n", "--name", "new_name", type=str, help="new name for the request")
 @click.option("-e", "--endpoint", "new_endpoint", type=str, help="new endpoint")
 @click.option("-u", "--base-url", "new_base_url", type=str, help="new base URL")
 @click.option("-m", "--method", "new_method", type=str, help="new HTTP method")
 @click.option("-d", "--description", "new_description", type=str, help="new description")
-@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="replace headers with name=value or name, repeat it for more headers")
+@click.option("-H", "--header", "raw_headers", type=str, multiple=True, help="replace headers with name=value or name, repeat it for more headers")
+@click.option("-b", "--body", "str_body", type=str, help="replace the body example with a JSON string")
 @click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="replace query params with required names or name=value pairs, repeat it for more parameters")
 @click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="replace query params with optional names, repeat it for more parameters")
 def edit(
@@ -359,6 +359,7 @@ def edit(
     new_method: str | None,
     new_description: str | None,
     raw_headers: tuple[str, ...],
+    str_body: str | None,
     raw_query_params: tuple[str, ...],
     optional_query_params: tuple[str, ...],
 ):
@@ -388,6 +389,9 @@ def edit(
     if new_description is not None:
         req.description = new_description
 
+    if str_body is not None:
+        req.body_base = parse(_parse_body(str_body))
+
     if raw_headers:
         req.headers_required = _parse_required_headers(raw_headers)
 
@@ -398,7 +402,7 @@ def edit(
     Logger.ok(f"request \"{req.name}\" updated")
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 def ls():
     """List all saved requests."""
     req_list = RequestManager.get_list()
@@ -407,7 +411,7 @@ def ls():
         print(f"{i}-. {req_name}")
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 @click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 def show(req_name: str):
     """Show the details of a saved request."""
@@ -415,21 +419,30 @@ def show(req_name: str):
     print(format_request(req))
 
 
-@click.command
+@click.command(context_settings=_CONTEXT_SETTINGS)
 @click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
 @click.option("-b", "--body", "str_body", type=str, help="request body as a JSON string")
-@click.option("-h", "--header", "raw_headers", type=str, multiple=True, help="extra header as name=value, repeat it for more headers")
+@click.option("-H", "--header", "raw_headers", type=str, multiple=True, help="extra header as name=value, repeat it for more headers")
 @click.option("-p", "--path-param", "raw_path_params", type=str, multiple=True, help="path parameter as name=value, repeat it for more parameters")
+@click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="required query parameter for this call")
+@click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="optional query parameter for this call")
 @click.option("-u", "--base-url", "base_url", type=str, help="call this base URL instead of the saved one")
 @click.option("-q", "--quiet", "--silent", "quiet", is_flag=True, help="do not print the response output")
 @click.option("-j", "--json", "as_json", is_flag=True, help="print the status code and the body as JSON")
 @click.option("-c", "--copy", "copy_output", is_flag=True, help="copy the output to the clipboard")
 @click.option("-C", "--code-only", "code_only", is_flag=True, help="print only the status code")
 @click.option("-B", "--body-only", "body_only", is_flag=True, help="print only the response body")
-def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_path_params: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
+def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_path_params: tuple[str, ...], raw_query_params: tuple[str, ...], optional_query_params: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
     """Send a saved request."""
     req = RequestManager.get(req_name)
     body = _parse_body(str_body)
+    if str_body is not None and req.body_base and not verify(body, _to_markers(req.body_base)):
+        Logger.error("the body doesn't match the fields expected by the request")
+        sys.exit(1)
+    if raw_query_params or optional_query_params:
+        overrides = _parse_query_params(raw_query_params, optional_query_params)
+        names = {item.name for item in overrides}
+        req.query_params = [item for item in req.query_params if item.name not in names] + overrides
     headers = _parse_headers(raw_headers)
     path_params = _parse_path_params(raw_path_params)
 
@@ -448,8 +461,10 @@ def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_
     if str_body is None and req.body_base:
         body = _prompt_body(req.body_base)
 
+    started = time.perf_counter()
     resp = RequestManager.send(req, base_url=base_url, body=body, headers=headers)
-    output = format_response(resp, code_only=code_only, body_only=body_only, as_json=as_json)
+    elapsed = time.perf_counter() - started
+    output = format_response(resp, code_only=code_only, body_only=body_only, as_json=as_json, elapsed=elapsed)
 
     if copy_output:
         copied = copy_to_clipboard(output)
