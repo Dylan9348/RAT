@@ -257,8 +257,6 @@ class TestRequestStorage:
             description="Creates a user",
             body_base={"name": "string", "age": "int"},
             headers_required=["Authorization"],
-            authorization_type="Bearer",
-            authorization_value="token-123",
         )
 
         RequestStorage.save(req)

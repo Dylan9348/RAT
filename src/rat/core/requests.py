@@ -100,8 +100,6 @@ class Request:
     description: str | None = None
     body_base: ParsedBody = field(default_factory=dict)
     headers_required: list[str] = field(default_factory=list)
-    authorization_type: str | None = None
-    authorization_value: str | None = None
     query_params: list[QueryParam] = field(default_factory=list)
     path_params: list[PathParam] = field(init=False, default_factory=list)
 
@@ -187,6 +185,8 @@ class RequestStorage:
 
         yaml_object = req_file.read_text()
         data_object = yaml.safe_load(yaml_object)
+        if not isinstance(data_object, dict):
+            raise ValueError("request file must contain a YAML object")
         data_object.pop("path_params", None)
         req = Request(**data_object)
 

@@ -92,7 +92,15 @@ class TestRequestManager:
 
         names = RequestManager.get_list()
 
-        assert sorted(names) == ["create-user", "get-user"]
+        assert names == ["create-user", "get-user"]
+
+    def test_get_list_fails_when_requests_directory_is_missing(self, rat_project: Path):
+        (rat_project / "requests").rmdir()
+
+        with pytest.raises(SystemExit) as exc_info:
+            RequestManager.get_list()
+
+        assert exc_info.value.code == 1
 
     def test_get_list_empty_project(self, rat_project: Path):
         assert RequestManager.get_list() == []
@@ -148,10 +156,15 @@ class TestSaveNameValidation:
 @pytest.fixture
 def fake_request(monkeypatch) -> list[dict]:
     """Replace the real HTTP call, record every call and answer a fake 201."""
-    calls = []
+    class RequestCalls(list):
+        timeouts: list[float | None]
 
-    def _fake_request(method, endpoint, json=None, headers=None):
+    calls = RequestCalls()
+    calls.timeouts = []
+
+    def _fake_request(method, endpoint, json=None, headers=None, timeout=None):
         calls.append({"method": method, "endpoint": endpoint, "json": json, "headers": headers})
+        calls.timeouts.append(timeout)
         return FakeResponse(status_code=201, reason="Created", text="{\"id\": 1}")
 
     monkeypatch.setattr("rat.sdk.request.requests.request", _fake_request)
@@ -173,6 +186,7 @@ class TestRequestManagerSend:
                 "headers": {"Accept": "application/json"},
             },
         ]
+        assert fake_request.timeouts == [20]
 
     def test_send_uses_the_complete_url(self, make_request, fake_request):
         req = make_request(name="get-user", base_url="http://localhost:8080/", endpoint="users")
@@ -252,8 +266,6 @@ class TestFormatRequest:
             description="Creates a user",
             body_base={"name": "string", "age": BodyFieldType.INT},
             headers_required=["Authorization", "Accept"],
-            authorization_type="Bearer",
-            authorization_value="token-123",
         )
 
         out = strip_ansi(format_request(req))
@@ -266,8 +278,6 @@ class TestFormatRequest:
         assert "HEADERS" in out
         assert "- Authorization" in out
         assert "- Accept" in out
-        assert "AUTHORIZATION" in out
-        assert "Bearer token-123" in out
 
     def test_shows_the_complete_url(self):
         req = Request(name="get-user", base_url="http://localhost:8080/", endpoint="auth", method=Method.GET)
@@ -356,34 +366,21 @@ class TestFormatRequest:
         assert "user: {name: string}" in out
         assert "tags: [INT]" in out
 
-    def test_authorization_without_value(self):
-        req = Request(
-            name="get-user",
-            base_url="https://api.example.com",
-            endpoint="/",
-            method=Method.GET,
-            authorization_type="Bearer",
-        )
-
-        out = format_request(req)
-
-        assert "Bearer" in out
-
-
 class TestFormatResponse:
     def test_default_shows_status_line_and_body(self):
         resp = FakeResponse(status_code=200, reason="OK", text="{\"id\": 1}")
+        resp.headers = {"Content-Type": "application/json"}
 
-        out = format_response(resp)
+        out = format_response(resp, elapsed=0.125)
 
-        assert out == '200 OK\n\n{\n  "id": 1\n}'
+        assert out == '200 OK (0.125s)\n\nHEADERS\n  Content-Type: application/json\n\n{\n  "id": 1\n}'
 
     def test_default_leaves_non_json_bodies_untouched(self):
         resp = FakeResponse(status_code=200, reason="OK", text="plain text")
 
-        out = format_response(resp)
+        out = format_response(resp, elapsed=0.5)
 
-        assert out == "200 OK\n\nplain text"
+        assert out == "200 OK (0.500s)\n\nHEADERS\n\n\nplain text"
 
     def test_body_only_pretty_prints_json(self):
         resp = FakeResponse(status_code=200, text="{\"id\": 1}")
@@ -402,14 +399,25 @@ class TestFormatResponse:
 
     def test_as_json_parses_the_body(self):
         resp = FakeResponse(status_code=201, text="{\"id\": 1}")
+        resp.headers = {"Content-Type": "application/json"}
 
-        out = format_response(resp, as_json=True)
+        out = format_response(resp, as_json=True, elapsed=0.25)
 
-        assert json.loads(out) == {"code": 201, "body": {"id": 1}}
+        assert json.loads(out) == {
+            "code": 201,
+            "headers": {"Content-Type": "application/json"},
+            "time": 0.25,
+            "body": {"id": 1},
+        }
 
     def test_as_json_with_a_body_that_is_not_json(self):
         resp = FakeResponse(status_code=200, text="plain text")
 
-        out = format_response(resp, as_json=True)
+        out = format_response(resp, as_json=True, elapsed=0.25)
 
-        assert json.loads(out) == {"code": 200, "body": "plain text"}
+        assert json.loads(out) == {
+            "code": 200,
+            "headers": {},
+            "time": 0.25,
+            "body": "plain text",
+        }

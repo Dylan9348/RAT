@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 
 import requests
 from colorama import Fore
@@ -71,6 +72,9 @@ class RequestManager:
     @staticmethod
     def get_list() -> list[str]:
         req_dir = context.get_rat_directory() / "requests"
+        if not req_dir.is_dir():
+            Logger.error('the "requests" directory does not exist; run `rat init` first')
+            sys.exit(1)
         req_names_list = []
 
         for req in req_dir.iterdir():
@@ -86,7 +90,7 @@ class RequestManager:
             else:
                 req_names_list.append(req.name[:-9])
 
-        return req_names_list
+        return sorted(req_names_list)
 
     @staticmethod
     def send(
@@ -104,7 +108,7 @@ class RequestManager:
         target = f"{base}{req.endpoint}{req._parse_query_params()}"
 
         try:
-            return requests.request(req.method, target, json=body, headers=headers)
+            return requests.request(req.method, target, json=body, headers=headers, timeout=20)
         except requests.RequestException as error:
             Logger.error(f"could not send the request: {error}")
             sys.exit(1)
@@ -152,12 +156,6 @@ def format_request(req: Request) -> str:
         lines.append(f"{Fore.LIGHTBLACK_EX}HEADERS{Fore.RESET}")
         lines.extend(f"  - {header}" for header in req.headers_required)
 
-    if req.authorization_type:
-        auth_value = req.authorization_value or ""
-        lines.append("")
-        lines.append(f"{Fore.LIGHTBLACK_EX}AUTHORIZATION{Fore.RESET}")
-        lines.append(f"  {req.authorization_type} {auth_value}".rstrip())
-
     return "\n".join(lines)
 
 
@@ -171,7 +169,7 @@ def _format_body(body: str) -> str:
     return json.dumps(parsed_body, indent=2, ensure_ascii=False)
 
 
-def format_response(resp: Response, code_only: bool = False, body_only: bool = False, as_json: bool = False) -> str:
+def format_response(resp: Response, code_only: bool = False, body_only: bool = False, as_json: bool = False, elapsed: float | None = None) -> str:
     """Render a response for the terminal.
 
     - code_only: only the status code
@@ -195,6 +193,8 @@ def format_response(resp: Response, code_only: bool = False, body_only: bool = F
         except json.JSONDecodeError:
             parsed_body = body
 
-        return json.dumps({"code": resp.status_code, "body": parsed_body}, indent=2, ensure_ascii=False)
+        return json.dumps({"code": resp.status_code, "headers": dict(resp.headers), "time": elapsed, "body": parsed_body}, indent=2, ensure_ascii=False)
 
-    return f"{resp.status_code} {resp.reason}\n\n{_format_body(body)}"
+    headers = "\n".join(f"  {name}: {value}" for name, value in resp.headers.items())
+    timing = f"{elapsed:.3f}s" if elapsed is not None else "unknown"
+    return f"{resp.status_code} {resp.reason} ({timing})\n\nHEADERS\n{headers}\n\n{_format_body(body)}"
