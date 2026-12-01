@@ -22,7 +22,7 @@ class Logger:
 
     @classmethod
     def ok(cls, message: str) -> None:
-        cls._print(Fore.CYAN, "OK", message)
+        print(message)
 
     @classmethod
     def raw(cls, message: str) -> None:
