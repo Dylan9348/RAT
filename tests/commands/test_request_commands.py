@@ -1304,6 +1304,74 @@ class TestSendCommand:
         assert result.exit_code == 1
         assert "doesn't exist" in result.output
 
+    def test_method_and_endpoint_override_a_saved_request(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "get-user", "-m", "POST", "-e", "/users/9"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["method"] == Method.POST
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/9"
+
+    def test_long_method_and_endpoint_options_override_a_saved_request(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "get-user", "--method", "delete", "--endpoint", "users/9"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["method"] == Method.DELETE
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users/9"
+
+    def test_sends_without_a_saved_request(self, rat_project, runner, fake_request):
+        result = runner.invoke(
+            cli,
+            ["send", "-u", "https://api.example.com", "-e", "/users", "-m", "POST", "-b", '{"name": "naly"}', "-H", "Accept=application/json"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["method"] == Method.POST
+        assert fake_request[0]["endpoint"] == "https://api.example.com/users"
+        assert fake_request[0]["json"] == {"name": "naly"}
+        assert fake_request[0]["headers"] == {"Accept": "application/json"}
+
+    def test_without_a_saved_request_the_endpoint_defaults_to_root(self, rat_project, runner, fake_request):
+        result = runner.invoke(cli, ["send", "-u", "https://api.example.com", "-m", "GET"])
+
+        assert result.exit_code == 0, result.output
+        assert fake_request[0]["endpoint"] == "https://api.example.com/"
+
+    def test_without_a_saved_request_a_base_url_is_required(self, rat_project, runner, fake_request):
+        result = runner.invoke(cli, ["send", "-e", "/users", "-m", "GET"])
+
+        assert result.exit_code == 1
+        assert "--base-url" in result.output
+        assert fake_request == []
+
+    def test_without_a_saved_request_a_method_is_required(self, rat_project, runner, fake_request):
+        result = runner.invoke(cli, ["send", "-u", "https://api.example.com", "-e", "/users"])
+
+        assert result.exit_code == 1
+        assert "--method" in result.output
+        assert fake_request == []
+
+    def test_invalid_method_override_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "get-user", "-m", "BANANA"])
+
+        assert result.exit_code == 1
+        assert "BANANA" in result.output
+        assert fake_request == []
+
+    def test_invalid_endpoint_override_fails_without_sending(self, rat_project, runner, make_request, fake_request):
+        RequestManager.save(make_request(name="get-user"))
+
+        result = runner.invoke(cli, ["send", "get-user", "-e", "/users//9"])
+
+        assert result.exit_code == 1
+        assert "consecutive slashes" in result.output
+        assert fake_request == []
+
     def test_connection_error_fails(self, rat_project, runner, make_request, monkeypatch):
         def broken_request(*args, **kwargs):
             raise requests.ConnectionError("boom")
