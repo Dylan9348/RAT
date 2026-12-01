@@ -51,7 +51,7 @@ rat new github-req -m GET \
 rat send github-req
 
 # or fill in the placeholders
-rat send github-req -p user:Dylan9348 -p repo:RAT
+rat send github-req -p user=Dylan9348 -p repo=RAT
 ```
 
 ### Manage templates
