@@ -420,21 +420,58 @@ def show(req_name: str):
 
 
 @click.command(context_settings=_CONTEXT_SETTINGS)
-@click.argument("req_name", type=str, required=True, metavar="<REQUEST>")
+@click.argument("req_name", type=str, required=False, metavar="[<REQUEST>]")
+@click.option("-e", "--endpoint", type=str, help="endpoint to call, it is appended to the base URL")
+@click.option("-m", "--method", type=str, help="HTTP method (GET, POST, PUT, PATCH, DELETE...)")
 @click.option("-b", "--body", "str_body", type=str, help="request body as a JSON string")
 @click.option("-H", "--header", "raw_headers", type=str, multiple=True, help="extra header as name=value, repeat it for more headers")
 @click.option("-p", "--path-param", "raw_path_params", type=str, multiple=True, help="path parameter as name=value, repeat it for more parameters")
 @click.option("-Q", "--query-param", "raw_query_params", type=str, multiple=True, metavar="<NAME[=VALUE]>", help="required query parameter for this call")
 @click.option("-O", "--optional-query-param", "optional_query_params", type=str, multiple=True, metavar="<NAME>", help="optional query parameter for this call")
-@click.option("-u", "--base-url", "base_url", type=str, help="call this base URL instead of the saved one")
+@click.option("-u", "--base-url", "base_url", type=str, help="base URL of the API, required when no saved request is given")
 @click.option("-q", "--quiet", "--silent", "quiet", is_flag=True, help="do not print the response output")
 @click.option("-j", "--json", "as_json", is_flag=True, help="print the status code and the body as JSON")
 @click.option("-c", "--copy", "copy_output", is_flag=True, help="copy the output to the clipboard")
 @click.option("-C", "--code-only", "code_only", is_flag=True, help="print only the status code")
 @click.option("-B", "--body-only", "body_only", is_flag=True, help="print only the response body")
-def send(req_name: str, str_body: str | None, raw_headers: tuple[str, ...], raw_path_params: tuple[str, ...], raw_query_params: tuple[str, ...], optional_query_params: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
-    """Send a saved request."""
-    req = RequestManager.get(req_name)
+def send(req_name: str | None, endpoint: str | None, method: str | None, str_body: str | None, raw_headers: tuple[str, ...], raw_path_params: tuple[str, ...], raw_query_params: tuple[str, ...], optional_query_params: tuple[str, ...], base_url: str | None, quiet: bool, as_json: bool, copy_output: bool, code_only: bool, body_only: bool):
+    """Send a saved request, or an ad-hoc one with --base-url and --method."""
+    if req_name is not None:
+        req = RequestManager.get(req_name)
+
+        if method is not None:
+            try:
+                req.method = Method(method.upper())
+            except ValueError:
+                Logger.error(f"invalid method \"{method}\"")
+                sys.exit(1)
+
+        if endpoint is not None:
+            try:
+                req.endpoint = endpoint
+            except ValueError as error:
+                Logger.error(str(error))
+                sys.exit(1)
+    else:
+        if base_url is None:
+            Logger.error("a base URL is required when no saved request is given, use -u/--base-url")
+            sys.exit(1)
+
+        if method is None:
+            Logger.error("a method is required when no saved request is given, use -m/--method")
+            sys.exit(1)
+
+        try:
+            req = Request(
+                name="send",
+                method=Method(method.upper()),
+                base_url=base_url,
+                endpoint=endpoint or "/",
+            )
+        except ValueError as error:
+            Logger.error(str(error))
+            sys.exit(1)
+
     body = _parse_body(str_body)
     if str_body is not None and req.body_base and not verify(body, _to_markers(req.body_base)):
         Logger.error("the body doesn't match the fields expected by the request")
